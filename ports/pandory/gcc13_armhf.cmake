@@ -1,0 +1,20 @@
+# Pandory DX toolchain: GCC 13.3's front end (the project is C++20), the Linaro sysroot's device-era glibc, and a static
+# libstdc++ 13.3 built against that glibc (the device's own C++ library is not used).
+# -DPANDORY_SDK=<pandorydx-toolchain> -DPANDORY_CXXRT=<libstdc++ 13 install>; arm-linux-gnueabihf-g++ 13 on PATH.
+set(CMAKE_SYSTEM_NAME Linux)
+set(CMAKE_SYSTEM_PROCESSOR arm)
+list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES PANDORY_SDK PANDORY_CXXRT)
+set(_sr "${PANDORY_SDK}/existing_toolchain_gcc_6.3.1_linaro/arm-linux-gnueabihf/libc")
+execute_process(COMMAND arm-linux-gnueabihf-gcc -print-file-name=include OUTPUT_VARIABLE _gi OUTPUT_STRIP_TRAILING_WHITESPACE)
+get_filename_component(_gx "${_gi}" DIRECTORY)
+file(GLOB _cxxver LIST_DIRECTORIES true "${PANDORY_CXXRT}/include/c++/*")
+list(GET _cxxver 0 _ci)
+set(CMAKE_C_COMPILER arm-linux-gnueabihf-gcc)
+set(CMAKE_CXX_COMPILER arm-linux-gnueabihf-g++)
+set(_arch "-mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard")
+set(CMAKE_C_FLAGS_INIT "--sysroot=${_sr} -nostdinc ${_arch} -isystem ${_gx}/include -isystem ${_gx}/include-fixed -isystem ${_sr}/usr/include")
+set(CMAKE_CXX_FLAGS_INIT "--sysroot=${_sr} -nostdinc -nostdinc++ ${_arch} -isystem ${_ci} -isystem ${_ci}/arm-linux-gnueabihf -isystem ${_ci}/backward -isystem ${_gx}/include -isystem ${_gx}/include-fixed -isystem ${_sr}/usr/include")
+set(CMAKE_EXE_LINKER_FLAGS_INIT "-L${PANDORY_CXXRT}/lib -B${_sr}/usr/lib/ -L${_sr}/usr/lib -L${_sr}/lib -Wl,-rpath-link,${_sr}/lib -Wl,-rpath-link,${PANDORY_SDK}/libraries_from_pandoradx -Wl,--allow-shlib-undefined -static-libgcc")
+set(CMAKE_CXX_STANDARD_LIBRARIES "-Wl,-Bstatic -lstdc++ -Wl,-Bdynamic")
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_SKIP_RPATH TRUE)
