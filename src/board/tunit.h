@@ -34,6 +34,7 @@ public:
 
 	void reset() override;
 	void run_frame() override;
+	void set_drawing(bool on) override { m_drawing = on; }
 	int width() const override { return m_vis_w; }
 	int height() const override { return m_vis_h; }
 	const u32 *frame() const override { return m_frame.data(); }
@@ -75,8 +76,8 @@ private:
 	running_machine m_machine;
 	tms34010_cpu m_maincpu;
 	midtunit_video_device m_video;
-	williams_adpcm_sound m_sound;
-	audio_mixer m_mixer;
+	williams_adpcm_runner m_sound;
+	bool m_drawing = true;
 	tunit_roms m_roms;
 	tunit_protection m_prot;
 

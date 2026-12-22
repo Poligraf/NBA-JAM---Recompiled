@@ -36,6 +36,7 @@ public:
 	virtual ~arcade_machine() = default;
 	virtual void reset() = 0;
 	virtual void run_frame() = 0;                       // run one video frame
+	virtual void set_drawing(bool) {}                   // false: the next frames' picture is not needed (frame() keeps the last one)
 	virtual int width() const = 0;
 	virtual int height() const = 0;
 	virtual const u32 *frame() const = 0;               // XRGB8888, width*height

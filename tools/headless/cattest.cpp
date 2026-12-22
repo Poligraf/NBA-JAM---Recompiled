@@ -74,6 +74,7 @@ int main(int argc, char **argv)
 					if (*e != ',') break;
 					q = e + 1;
 				}
+			if (getenv("SKIPDRAW")) m->set_drawing(f % 2 == 0);   // frame skip: odd frames are not composed
 			m->run_frame();
 			if (f == stf) { auto *c = m->soundcpu(); printf("SND trace pos=%u:", c->m_trace_pos); if (getenv("SFIRST")) { for (u32 i = 0; i < c->m_trace_pos && i < 4096; i++) printf(" %x", str[i]); } else for (int i = 300; i > 0; i--) printf(" %x", str[(c->m_trace_pos - i) & 4095]); printf("\n"); }
 			if (m->maincpu() && m->maincpu()->m_trace && !dumped && m->pc() < 0xff800000)

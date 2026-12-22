@@ -367,3 +367,98 @@ void williams_adpcm_sound::cpu_write(u16 a, u8 d)
 		case 0x3c00: m_talkback = d; break;
 	}
 }
+
+// ---------------------------------------------------------------------------
+// the board on its own clock (and core)
+// ---------------------------------------------------------------------------
+williams_adpcm_runner::~williams_adpcm_runner()
+{
+	if (!m_thread.joinable()) return;
+	{ std::lock_guard<std::mutex> lk(m_mtx); m_quit = true; }
+	m_job_cv.notify_all();
+	m_thread.join();
+}
+
+void williams_adpcm_runner::start(const u8 *u3, const u8 *u12, const u8 *u13, int out_rate)
+{
+	m_mixer.init(m_machine, out_rate);
+	m_board.start(u3, u12, u13, m_mixer);
+#if defined(PANDORY_CABINET)
+	bool want = true;
+#else
+	bool want = false;
+#endif
+	if (const char *e = getenv("NBA_SOUND_THREAD")) want = atoi(e) != 0;
+	if (want) m_thread = std::thread([this] { worker_main(); });
+}
+
+void williams_adpcm_runner::run_job(const job &j, std::vector<float> &out)
+{
+	for (const event &e : j.events)
+	{
+		m_machine.run_until(e.t);
+		switch (e.kind)
+		{
+			case EV_WRITE: m_board.write(e.data); break;
+			case EV_RESET_LINE: m_board.reset_write(e.data); break;
+			case EV_RESET: m_board.reset(); break;
+		}
+	}
+	m_machine.run_until(j.end);
+	m_mixer.render(out);
+}
+
+void williams_adpcm_runner::end_frame(const attotime &t)
+{
+	job j{ std::move(m_events), t };
+	m_events.clear();
+	if (!threaded())
+	{
+		m_done.emplace_back();
+		run_job(j, m_done.back());
+		if (m_done.size() > 8) m_done.pop_front();   // nobody takes the sound (tests)
+		return;
+	}
+	wait_pending(1);
+	{ std::lock_guard<std::mutex> lk(m_mtx); m_jobs.push_back(std::move(j)); }
+	m_job_cv.notify_one();
+}
+
+void williams_adpcm_runner::worker_main()
+{
+	std::unique_lock<std::mutex> lk(m_mtx);
+	for (;;)
+	{
+		m_job_cv.wait(lk, [this] { return m_quit || !m_jobs.empty(); });
+		if (m_quit) return;
+		const job &j = m_jobs.front();               // a deque: push_back leaves it where it is
+		lk.unlock();
+		std::vector<float> out;
+		run_job(j, out);
+		lk.lock();
+		m_jobs.pop_front();
+		m_done.push_back(std::move(out));
+		if (m_done.size() > 8) m_done.pop_front();
+		m_done_cv.notify_all();
+	}
+}
+
+void williams_adpcm_runner::wait_pending(size_t most)
+{
+	std::unique_lock<std::mutex> lk(m_mtx);
+	m_done_cv.wait(lk, [&] { return m_jobs.size() <= most; });
+}
+
+void williams_adpcm_runner::finish() { if (threaded()) wait_pending(0); }
+
+void williams_adpcm_runner::take_audio(std::vector<float> &out)
+{
+	// always hand over all but the newest frame, whether or not that one is ready: the same samples at the same call every time
+	if (threaded()) wait_pending(1);
+	std::lock_guard<std::mutex> lk(m_mtx);
+	while (m_done.size() + m_jobs.size() > 1)
+	{
+		out.insert(out.end(), m_done.front().begin(), m_done.front().end());
+		m_done.pop_front();
+	}
+}

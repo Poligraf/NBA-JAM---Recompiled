@@ -957,6 +957,11 @@ void app::frame()
 	if (m_screen == screen::net && m_net.active()) net_lobby_step();
 	if (m_screen == screen::game && m_mach)
 	{
+#if defined(PANDORY_CABINET)
+		// a picture that will be left out is not composed either
+		const bool leave_out = m_skip_present && !m_menu_open && !m_net_game && !m_shot;
+		m_mach->set_drawing(!leave_out);
+#endif
 		bool ran = game_step();
 		if (m_screen != screen::game || !m_mach) return;
 		if (m_net_game && !ran)
@@ -965,7 +970,7 @@ void app::frame()
 			return;
 		}
 #if defined(PANDORY_CABINET)
-		const bool skip = m_skip_present && ran && !m_menu_open && !m_net_game && !m_shot;
+		const bool skip = leave_out && ran;
 		m_skip_present = false;
 		if (skip) g_pf_skipped++;
 #else

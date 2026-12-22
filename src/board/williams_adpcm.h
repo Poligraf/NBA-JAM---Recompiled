@@ -136,3 +136,43 @@ private:
 	emu_timer *m_irq_clear_timer = nullptr;
 	u32 m_okibank_base[8] = {};
 };
+
+// The sound board on its own clock. The T-unit main CPU never reads anything back from it (it only sees a fake busy flag),
+// so the board can run a frame at a time, on another core, from the main CPU's time-stamped commands. The result does not
+// depend on the thread: NBA_SOUND_THREAD=0 runs the same jobs on the caller's thread and gives the same samples, one frame late
+// in both cases.
+class williams_adpcm_runner
+{
+public:
+	williams_adpcm_runner() : m_board(m_machine) { m_machine.m_max_slice = attotime::from_usec(1000); }
+	~williams_adpcm_runner();
+	void start(const u8 *u3, const u8 *u12, const u8 *u13, int out_rate);
+	williams_adpcm_sound &board() { return m_board; }   // before the first frame, or after finish()
+
+	void write(const attotime &t, u16 data) { m_events.push_back({ t, EV_WRITE, data }); }
+	void reset_write(const attotime &t, int state) { m_events.push_back({ t, EV_RESET_LINE, u16(state ? 1 : 0) }); }
+	void reset(const attotime &t) { m_events.push_back({ t, EV_RESET, 0 }); }
+	void end_frame(const attotime &t);              // hands the frame's commands over
+	void take_audio(std::vector<float> &out);       // appends what is ready; at most one frame stays behind
+	void finish();                                  // waits until every frame handed over is done
+	bool threaded() const { return m_thread.joinable(); }
+
+private:
+	enum : u8 { EV_WRITE, EV_RESET_LINE, EV_RESET };
+	struct event { attotime t; u8 kind; u16 data; };
+	struct job { std::vector<event> events; attotime end; };
+	void run_job(const job &j, std::vector<float> &out);
+	void worker_main();
+	void wait_pending(size_t most);
+
+	running_machine m_machine;
+	williams_adpcm_sound m_board;
+	audio_mixer m_mixer;
+	std::vector<event> m_events;
+	std::deque<std::vector<float>> m_done;
+	std::deque<job> m_jobs;                         // the front one stays here while it runs
+	std::mutex m_mtx;                               // guards m_jobs, m_done and m_quit
+	std::condition_variable m_job_cv, m_done_cv;
+	bool m_quit = false;
+	std::thread m_thread;
+};

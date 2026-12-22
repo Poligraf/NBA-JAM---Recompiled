@@ -50,3 +50,16 @@ bash ports/pandory/build_module.sh --roms <folder with the zips> --gcc <gcc13 fo
 It builds the translator for the PC, plays 6000 scripted frames to find missed addresses, checks that those frames are identical to
 the interpreter's, and compiles the module in `build/module/recomp/`. Copy it to `pandory/nbajam/recomp/` on the card. The module
 and the generated C++ come from the ROMs: never commit or publish them.
+
+## Sound board on its own core
+
+NBA Jam and T.E. never read anything back from the sound board, so it runs a frame behind on its own thread, from time-stamped
+commands (`williams_adpcm_runner`). `NBA_SOUND_THREAD=0` runs the same work on the main thread. The samples are the same:
+
+```sh
+g++ -std=c++20 -O2 -w -Isrc/emu -Isrc/mame -Isrc/board -Isrc ports/pandory/tests/sound_thread_test.cpp src/emu/emu.cpp \
+  src/mame/cpu/m6809/m6809.cpp src/mame/cpu/m6809/6x09dasm.cpp src/mame/sound/okiadpcm.cpp src/mame/ymfm/ymfm_*.cpp \
+  src/board/williams_adpcm.cpp -lpthread -o /tmp/sound_thread_test && /tmp/sound_thread_test
+```
+
+A picture that the frame skip leaves out is not composed either (`arcade_machine::set_drawing`).

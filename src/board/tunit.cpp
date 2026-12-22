@@ -48,10 +48,10 @@ static constexpr u32 PIXEL_CLOCK = 8000000 / 2;
 tunit_machine::tunit_machine(tunit_roms roms, tunit_protection prot)
 	: m_maincpu(machine_config(), "maincpu", nullptr, CPU_CLOCK)
 	, m_video(m_machine, midtunit_video_device::kind::tunit)
-	, m_sound(m_machine)
 	, m_roms(std::move(roms))
 	, m_prot(prot)
 {
+	m_machine.m_max_slice = attotime::from_usec(1000);   // one CPU: nothing to interleave, timers still end a slice
 	m_roms.program.resize(0x100000, 0xff);
 #ifdef NBAJAM_LOWMEM
 	m_roms.gfx.resize(m_roms.gfx.size() + NBAJAM_GFX_GUARD, 0);   // in place, plus guard
@@ -63,12 +63,10 @@ tunit_machine::tunit_machine(tunit_roms roms, tunit_protection prot)
 	m_palram.assign(0x8000, 0);
 	std::fill(std::begin(m_pens), std::end(m_pens), 0);
 
-	m_mixer.init(m_machine, 48000);
-
 	// screen: from TMS340 registers (MAME: set_raw(PIXEL_CLOCK*2, 506, 100, 500, 289, 20, 274))
 	screen_device &scr = m_machine.screen();
 	scr.set_raw(PIXEL_CLOCK * 2, 506, 100, 500, 289, 20, 274);
-	scr.m_update_ind16 = [this](screen_device &s, bitmap_ind16 &bm, const rectangle &clip) { m_maincpu.tms340x0_ind16(s, bm, clip); };
+	scr.m_update_ind16 = [this](screen_device &s, bitmap_ind16 &bm, const rectangle &clip) { if (m_drawing) m_maincpu.tms340x0_ind16(s, bm, clip); };
 	scr.on_vblank = [this] { capture_frame(); };
 
 	// main CPU
@@ -91,7 +89,7 @@ tunit_machine::tunit_machine(tunit_roms roms, tunit_protection prot)
 #endif
 	m_video.dma_irq_cb = [this](int state) { m_maincpu.set_input_line(0, state); };
 
-	m_sound.start(m_roms.snd_u3.data(), m_roms.snd_u12.data(), m_roms.snd_u13.data(), m_mixer);
+	m_sound.start(m_roms.snd_u3.data(), m_roms.snd_u12.data(), m_roms.snd_u13.data(), 48000);
 #ifdef NBAJAM_LOWMEM
 	// the sound board keeps its own copies
 	std::vector<u8>().swap(m_roms.snd_u3); std::vector<u8>().swap(m_roms.snd_u12); std::vector<u8>().swap(m_roms.snd_u13);
@@ -99,12 +97,12 @@ tunit_machine::tunit_machine(tunit_roms roms, tunit_protection prot)
 	if (m_prot == tunit_protection::nbajam)
 	{
 		m_prot_table = nbajam_prot_values;
-		m_sound.install_hidden_ram(0xfbaa, 0xfbd4);
+		m_sound.board().install_hidden_ram(0xfbaa, 0xfbd4);
 	}
 	else
 	{
 		m_prot_table = nbajamte_prot_values;
-		m_sound.install_hidden_ram(0xfbec, 0xfc16);
+		m_sound.board().install_hidden_ram(0xfbec, 0xfc16);
 	}
 
 	m_frame.assign(size_t(m_vis_w) * m_vis_h, 0);
@@ -116,9 +114,10 @@ tunit_machine::~tunit_machine() = default;
 void tunit_machine::reset()
 {
 	m_maincpu.reset();
-	m_sound.reset();
-	m_sound.reset_write(1);
-	m_sound.reset_write(0);
+	const attotime now = m_machine.time();
+	m_sound.reset(now);
+	m_sound.reset_write(now, 1);
+	m_sound.reset_write(now, 0);
 	m_fake_sound_state = 0;
 }
 
@@ -133,6 +132,7 @@ void tunit_machine::run_frame()
 	attotime limit = m_machine.m_basetime + attotime::from_msec(100);
 	while (m_frames == start && m_machine.m_basetime < limit)
 		m_machine.run_until(m_machine.m_basetime + attotime::from_usec(500));
+	m_sound.end_frame(m_machine.m_basetime);
 }
 
 void tunit_machine::capture_frame()
@@ -145,7 +145,7 @@ void tunit_machine::capture_frame()
 		m_vis_w = w; m_vis_h = h;
 		m_frame.assign(size_t(w) * h, 0);
 	}
-	for (int y = 0; y < h; y++)
+	if (m_drawing) for (int y = 0; y < h; y++)
 	{
 		const u16 *src = &scr.m_bitmap.pix(vis.min_y + y, vis.min_x);
 		u32 *dst = &m_frame[size_t(y) * w];
@@ -201,7 +201,7 @@ void tunit_machine::set_dips(const dip_settings &d)
 
 void tunit_machine::take_audio(std::vector<float> &out)
 {
-	m_mixer.render(out);
+	m_sound.take_audio(out);
 }
 
 std::vector<u8> tunit_machine::nvram() const
@@ -224,7 +224,10 @@ u32 tunit_machine::pc() const
 
 std::string tunit_machine::status() const
 {
-	return string_format("frames=%llu dma=%llu snd: cmds=%u oki=%u ym=%u dac=%u ymhash=%08x%s", (unsigned long long)m_frames, (unsigned long long)m_video.m_dma_count, m_sound.m_cmds, m_sound.m_oki_cmds, m_sound.m_ym_writes, m_sound.m_dac_writes, m_sound.ym_hash(), m_sound.ym_threaded() ? " (ym thread)" : "");
+	auto &sound = const_cast<williams_adpcm_runner &>(m_sound);
+	sound.finish();
+	const williams_adpcm_sound &b = sound.board();
+	return string_format("frames=%llu dma=%llu snd: cmds=%u oki=%u ym=%u dac=%u ymhash=%08x%s", (unsigned long long)m_frames, (unsigned long long)m_video.m_dma_count, b.m_cmds, b.m_oki_cmds, b.m_ym_writes, b.m_dac_writes, b.ym_hash(), b.ym_threaded() ? " (ym thread)" : "");
 }
 
 // ---------------------------------------------------------------------------
@@ -330,8 +333,9 @@ void tunit_machine::write16(offs_t a, u16 data, u16 mask)
 		if (!offset) return;
 		if ((mask & 0x00ff) && (mask & 0xff00))
 		{
-			m_sound.reset_write(~data & 0x100);
-			m_sound.write(data & 0xff);
+			const attotime now = m_machine.time();
+			m_sound.reset_write(now, ~data & 0x100);
+			m_sound.write(now, data & 0xff);
 			m_fake_sound_state = 128;
 		}
 		return;
