@@ -2,7 +2,7 @@
 // used to label buttons and these buttons do not exist in 2.0.7, so the values never come up.
 #pragma once
 #include <SDL.h>
-#ifndef SDL_CONTROLLER_BUTTON_MISC1
+#if !SDL_VERSION_ATLEAST(2, 0, 14)
 #define SDL_CONTROLLER_BUTTON_MISC1 21
 #define SDL_CONTROLLER_BUTTON_PADDLE1 22
 #define SDL_CONTROLLER_BUTTON_PADDLE2 23

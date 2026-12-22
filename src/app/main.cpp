@@ -48,6 +48,8 @@ template <class M> static void run_frame_timed(M &m)
 	m->run_frame();
 	g_pf_emu += pf_now() - t;
 }
+static int g_pf_skipped = 0;
+static bool g_frameskip = true;
 static void pf_frame_done()
 {
 	if (!g_pf_on) return;
@@ -55,13 +57,20 @@ static void pf_frame_done()
 	if (g_pf_t0 == 0) g_pf_t0 = n;
 	if (++g_pf_frames >= 120)
 	{
-		std::fprintf(stderr, "profile: %.1f fps | emulation %.1f ms | drawing %.1f ms | %d of %d frames late\n", g_pf_frames / (n - g_pf_t0),
-		             g_pf_emu * 1000.0 / g_pf_frames, g_pf_pres * 1000.0 / g_pf_frames, g_pf_late, g_pf_frames);
-		g_pf_t0 = n; g_pf_frames = 0; g_pf_emu = g_pf_pres = 0; g_pf_late = 0;
+		std::fprintf(stderr, "profile: %.1f fps | emulation %.1f ms | drawing %.1f ms | %d of %d frames late, %d pictures skipped\n", g_pf_frames / (n - g_pf_t0),
+		             g_pf_emu * 1000.0 / g_pf_frames, g_pf_pres * 1000.0 / g_pf_frames, g_pf_late, g_pf_frames, g_pf_skipped);
+		g_pf_t0 = n; g_pf_frames = 0; g_pf_emu = g_pf_pres = 0; g_pf_late = 0; g_pf_skipped = 0;
 	}
 }
+#if defined(NBA_TEST)
+#include "../../ports/pandory/tests/test_hooks.h"
+static const Uint8 *key_state() { return nbatest::keys; }
+#else
+static const Uint8 *key_state() { return SDL_GetKeyboardState(nullptr); }
+#endif
 #else
 #define run_frame_timed(m) (m)->run_frame()
+static const Uint8 *key_state() { return SDL_GetKeyboardState(nullptr); }
 #endif
 
 void config::reset_keys()
@@ -318,6 +327,9 @@ void app::refresh_availability()
 	{
 		std::string why;
 		m_avail.push_back(m_cat->available(g, why));
+#if defined(NBA_TEST)
+		if (getenv("NBA_TEST_FAKE")) m_avail.back() = true;
+#endif
 		m_why.push_back(why);
 		m_has_rc.push_back(file_exists(rc_path(g, RC_EXT)));
 		// a recompiled module only holds the translated code: graphics, sound and the program's
@@ -381,7 +393,14 @@ void app::open_window()
 		m_win = SDL_CreateWindow("NBA JAM Recomp", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h,
 			SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL | SDL_WINDOW_ALLOW_HIGHDPI | fs);
 		std::string err;
-		if (m_win && m_gl.init(m_win, err)) return;
+		if (m_win && m_gl.init(m_win, err))
+		{
+#if defined(PANDORY_CABINET)
+			auto get = reinterpret_cast<const unsigned char *(*)(unsigned)>(SDL_GL_GetProcAddress("glGetString"));
+			if (get) std::fprintf(stderr, "video: OpenGL, %s, %s\n", reinterpret_cast<const char *>(get(0x1F01)), reinterpret_cast<const char *>(get(0x1F02)));
+#endif
+			return;
+		}
 		if (m_win) SDL_DestroyWindow(m_win);
 		m_win = nullptr;
 		message(tr("OpenGL no disponible: sin shaders (", "OpenGL not available: no shaders (") + err.substr(0, 60) + ")", 8000);
@@ -398,6 +417,20 @@ void app::present(const u32 *px, int w, int h, const ui_canvas *ui)
 	if (m_shot && ui && getenv("NBA_SHOT_UI")) save_screenshot(ui->px.data(), ui->w, ui->h);   // tests: the menu layer
 	else if (m_shot && px) save_screenshot(px, w, h);
 	else if (m_shot && ui) save_screenshot(ui->px.data(), ui->w, ui->h);
+#if defined(PANDORY_CABINET)
+	if (px)
+	{
+		static int lw = 0, lh = 0, lg = 0;
+		int ww, wh, x, y, dw, dh;
+		if (m_gl.ok()) SDL_GL_GetDrawableSize(m_win, &ww, &wh); else SDL_GetRendererOutputSize(m_ren, &ww, &wh);
+		if (ww != lw || wh != lh || w != lg)
+		{
+			lw = ww; lh = wh; lg = w;
+			output_rect(ww, wh, w, h, m_cfg.integer_scale, aspect_value(), x, y, dw, dh);
+			std::fprintf(stderr, "display: %dx%d, game %dx%d, %s %dx%d at %d,%d\n", ww, wh, w, h, m_cfg.integer_scale ? "integer" : "fit", dw, dh, x, y);
+		}
+	}
+#endif
 	if (m_gl.ok())
 	{
 		m_gl.present(px, w, h, m_cfg.shader, m_cfg.integer_scale, m_cfg.scan_strength, aspect_value(),
@@ -567,6 +600,22 @@ void app::poll_events()
 				SDL_Keycode k = e.key.keysym.sym;
 				bool alt = (e.key.keysym.mod & KMOD_ALT) != 0;
 				if (ui_capturing()) { if (!e.key.repeat) ui_capture_key(e.key.keysym.scancode); break; }
+#if defined(PANDORY_CABINET)
+				if (!e.key.repeat)
+				{
+					static int logged = 0;
+					if (logged < 24) { logged++; std::fprintf(stderr, "key: scancode %d (%s)\n", int(e.key.keysym.scancode), SDL_GetScancodeName(e.key.keysym.scancode)); }
+					const Uint8 *ks = key_state();
+					auto a = m_hk.down(int(e.key.keysym.scancode), [ks](int s) { return ks[s] != 0; }, m_screen == screen::game && !m_menu_open);
+					if (a == pandory::Act::quit) { m_quit = true; break; }
+					if (a == pandory::Act::menu)
+					{
+						if (m_screen == screen::game) { if (m_menu_open) close_menu(); else open_pause_menu(); }
+						break;
+					}
+					if (a == pandory::Act::eat) break;
+				}
+#endif
 				if (ui_editing())
 				{
 					if (k == SDLK_BACKSPACE && !m_edit.empty())
@@ -578,6 +627,10 @@ void app::poll_events()
 						if (char *t = SDL_GetClipboardText()) { for (char *c = t; *c && m_edit.size() < 200; c++) if (*c != '\n' && *c != '\r') m_edit += *c; SDL_free(t); }
 					if (k == SDLK_RETURN || k == SDLK_KP_ENTER) ui_key(UK_OK);
 					if (k == SDLK_ESCAPE) ui_key(UK_BACK);
+#if defined(PANDORY_CABINET)
+					if (k == SDLK_a || k == SDLK_k) ui_key(UK_OK);
+					if (k == SDLK_b || k == SDLK_l) ui_key(UK_BACK);
+#endif
 					break;
 				}
 				if (k == SDLK_F11 || (k == SDLK_RETURN && alt)) { m_cfg.fullscreen = !m_cfg.fullscreen; apply_fullscreen(); break; }
@@ -589,10 +642,10 @@ void app::poll_events()
 				if (k == SDLK_EQUALS || k == SDLK_PLUS || k == SDLK_KP_PLUS) { m_cfg.volume = std::min(1.0f, m_cfg.volume + 0.1f); message(tr("Volumen ", "Volume ") + std::to_string(int(m_cfg.volume * 100 + 0.5f)) + "%", 1200); break; }
 				if (in_game)
 				{
+					#if defined(PANDORY_CABINET)
+					if (k == SDLK_ESCAPE || k == SDLK_F1 || k == SDLK_PAUSE) open_pause_menu();   // P is player 2's button 6 here
+#else
 					if (k == SDLK_ESCAPE || k == SDLK_F1 || k == SDLK_p || k == SDLK_PAUSE) open_pause_menu();
-#if defined(PANDORY_CABINET)
-					// Start 1 + Start 2 together: the pause menu (the cabinet has no Escape)
-					if (!e.key.repeat && ((k == SDLK_1 && SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_2]) || (k == SDLK_2 && SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_1]))) { open_pause_menu(); break; }
 #endif
 					if (m_mach && !m_net_game)
 					{
@@ -602,6 +655,27 @@ void app::poll_events()
 					break;
 				}
 				if (k == SDLK_F1 && m_screen == screen::game) { close_menu(); break; }
+#if defined(PANDORY_CABINET)
+				// cabinet keys in the menus: button 1 chooses, 2 goes back, 4 / 5 change tab; player 2's directions move
+				{
+					int u = -1;
+					bool cab = true;
+					switch (k)
+					{
+						case SDLK_a: case SDLK_k: u = UK_OK; break;
+						case SDLK_b: case SDLK_l: u = UK_BACK; break;
+						case SDLK_d: u = UK_PREV; break;
+						case SDLK_e: u = UK_NEXT; break;
+						case SDLK_PAGEUP: u = UK_UP; break;
+						case SDLK_PAGEDOWN: u = UK_DOWN; break;
+						case SDLK_HOME: u = UK_LEFT; break;
+						case SDLK_END: u = UK_RIGHT; break;
+						case SDLK_n: break;   // player 2's button 4: nothing (no network on this machine)
+						default: cab = false;
+					}
+					if (cab) { if (u >= 0) ui_key(u); break; }
+				}
+#endif
 				switch (k)
 				{
 					case SDLK_UP: ui_key(UK_UP); break;
@@ -610,12 +684,6 @@ void app::poll_events()
 					case SDLK_RIGHT: ui_key(UK_RIGHT); break;
 					case SDLK_RETURN: case SDLK_KP_ENTER: case SDLK_SPACE: ui_key(UK_OK); break;
 					case SDLK_ESCAPE: case SDLK_BACKSPACE: ui_key(UK_BACK); break;
-#if defined(PANDORY_CABINET)
-					// cabinet buttons in the menus: A (or K) chooses, B (or L) goes back, D / E change tab
-					case SDLK_a: case SDLK_k: ui_key(UK_OK); break;
-					case SDLK_b: case SDLK_l: ui_key(UK_BACK); break;
-					case SDLK_d: ui_key(UK_PREV); break;
-#endif
 					case SDLK_TAB: ui_key((e.key.keysym.mod & KMOD_SHIFT) ? UK_PREV : UK_NEXT); break;
 					case SDLK_PAGEUP: case SDLK_q: ui_key(UK_PREV); break;
 					case SDLK_PAGEDOWN: case SDLK_e: ui_key(UK_NEXT); break;
@@ -623,6 +691,15 @@ void app::poll_events()
 				}
 				break;
 			}
+#if defined(PANDORY_CABINET)
+			case SDL_KEYUP:
+			{
+				const Uint8 *ks = key_state();
+				auto a = m_hk.up(int(e.key.keysym.scancode), [ks](int s) { return ks[s] != 0; }, m_screen == screen::game && !m_menu_open);
+				if (a == pandory::Act::back && m_screen != screen::launcher && !ui_capturing()) ui_key(UK_BACK);
+				break;
+			}
+#endif
 		}
 	}
 	// menus: the left stick moves like the d-pad, with repeat
@@ -648,11 +725,19 @@ cabinet_inputs app::gather_inputs()
 {
 	cabinet_inputs in{};
 	if (m_menu_open) return in;          // the menu has the controls
-	const Uint8 *ks = SDL_GetKeyboardState(nullptr);
+	const Uint8 *ks = key_state();
 	for (int p = 0; p < 4; p++)
 	{
 		bool v[ACT_COUNT] = {};
 		for (int a = 0; a < ACT_COUNT; a++) v[a] = m_cfg.keys[p][a] != SDL_SCANCODE_UNKNOWN && ks[m_cfg.keys[p][a]];
+#if defined(PANDORY_CABINET)
+		if (p < 2)
+		{
+			if (m_hk.latched()) { m_start_key[p].cancel(); v[ACT_COIN] = false; }
+			pandory::StartOut s = m_start_key[p].step(v[ACT_START] && !m_hk.latched(), !m_cfg.dips.free_play);
+			v[ACT_START] = s.start; v[ACT_COIN] = v[ACT_COIN] || s.coin;
+		}
+#endif
 		if (size_t(p) < m_pads.size())
 		{
 			SDL_GameController *c = m_pads[size_t(p)];
@@ -685,6 +770,10 @@ bool app::start_game(int index, bool net_client)
 	const game_info &g = game_list()[size_t(index)];
 	std::string err;
 	SDL_SetWindowTitle(m_win, (std::string(tr("NBA JAM Recomp - cargando ", "NBA JAM Recomp - loading ")) + g.title + "...").c_str());
+#if defined(NBA_TEST)
+	if (getenv("NBA_TEST_FAKE")) m_mach = std::make_unique<nbatest::fake_machine>();
+	else
+#endif
 	m_mach = m_cat->create(g, err);
 	if (!m_mach)
 	{
@@ -693,6 +782,10 @@ bool app::start_game(int index, bool net_client)
 		return false;
 	}
 	m_version = m_cat->version_label(g);
+#if defined(PANDORY_CABINET)
+	cancel_start();
+	m_skip_present = false;
+#endif
 	if (!net_client)
 	{
 		std::vector<u8> nv;
@@ -708,9 +801,13 @@ bool app::start_game(int index, bool net_client)
 	m_next_frame = 0;
 	SDL_SetWindowTitle(m_win, (std::string("NBA JAM Recomp - ") + g.title + (m_net_game ? tr("   [EN RED]", "   [ONLINE]") : "")).c_str());
 	if (m_audio) SDL_ClearQueuedAudio(m_audio);
+#if defined(PANDORY_CABINET)
+	if (!m_net_game) message(tr("1 + 2: menu   (mantener 1 + boton 4: salir)", "1 + 2: menu   (hold 1 + button 4: quit)"), 3500);
+#else
 	if (!m_net_game)
 		message(m_pads.empty() ? tr("Esc: menu (controles, video, trucos)", "Esc: menu (controls, video, cheats)")
 		                       : tr("Esc o Back+Start: menu (controles, video, trucos)", "Esc or Back+Start: menu (controls, video, cheats)"), 3500);
+#endif
 	return true;
 }
 
@@ -805,9 +902,17 @@ bool app::game_step()
 		if (m_audio && !m_abuf.empty())
 		{
 			for (float &v : m_abuf) v = std::clamp(v * m_cfg.volume * 1.6f, -1.0f, 1.0f);
+#if defined(PANDORY_CABINET)
+			static std::vector<int16_t> s16;
+			s16.resize(m_abuf.size());
+			for (size_t i = 0; i < m_abuf.size(); i++) s16[i] = int16_t(m_abuf[i] * 32767.0f);
+			if (SDL_GetQueuedAudioSize(m_audio) < 48000 * 2 / 8)
+				SDL_QueueAudio(m_audio, s16.data(), Uint32(s16.size() * sizeof(int16_t)));
+#else
 			// keep latency bounded (about 120 ms)
 			if (SDL_GetQueuedAudioSize(m_audio) < 48000 * 4 / 8)
 				SDL_QueueAudio(m_audio, m_abuf.data(), Uint32(m_abuf.size() * sizeof(float)));
+#endif
 		}
 	}
 	return ran;
@@ -818,6 +923,12 @@ bool app::game_step()
 // ---------------------------------------------------------------------------
 void app::frame()
 {
+#if defined(NBA_TEST)
+	nbatest::feed();
+	if (const char *x = getenv("NBA_TEST_EXIT"); x && nbatest::pass >= atoi(x)) { std::fprintf(stderr, "ST exit screen=%d menu=%d game=%d\n", int(m_screen), m_menu_open, m_cur_game); m_quit = true; }
+	if (getenv("NBA_TEST_PROBE")) std::fprintf(stderr, "ST %d screen=%d menu=%d game=%d page=%d row=%d sel=%d\n", nbatest::pass, int(m_screen), m_menu_open, m_cur_game, m_page, m_row, m_sel);
+	if (const char *s = getenv("NBA_TEST_SHOT"); s && nbatest::pass == atoi(s)) m_gl.test_shot = strchr(s, ':') + 1;
+#endif
 	poll_events();
 	// NBA_UI_SCRIPT: automated menu walk for tests, e.g. "size1280x800,wait30,shot,down,ok,wait90,shot,quit"
 	if (static const char *script = getenv("NBA_UI_SCRIPT"); script)
@@ -853,7 +964,14 @@ void app::frame()
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 			return;
 		}
-		if (ran || m_menu_open)
+#if defined(PANDORY_CABINET)
+		const bool skip = m_skip_present && ran && !m_menu_open && !m_net_game && !m_shot;
+		m_skip_present = false;
+		if (skip) g_pf_skipped++;
+#else
+		const bool skip = false;
+#endif
+		if ((ran || m_menu_open) && !skip)
 		{
 			const ui_canvas *ui = nullptr;
 			if (show_ui) { ui_draw(m_ui); ui = &m_ui; }
@@ -876,6 +994,8 @@ void app::frame()
 		else if (wait < -0.1) m_next_frame = now;
 #if defined(PANDORY_CABINET)
 		if (wait < 0 && ran && !m_menu_open) g_pf_late++;
+		// more than half a frame late: leave the next picture out (never two in a row; game and sound go on)
+		if (g_frameskip && ran && !skip && !m_menu_open && wait < -0.5 / hz) m_skip_present = true;
 		if (ran && !m_menu_open) pf_frame_done();
 #endif
 		return;
@@ -889,6 +1009,8 @@ int app::run()
 {
 #if defined(PANDORY_CABINET)
 	g_pf_on = getenv("NBA_PROFILE") && atoi(getenv("NBA_PROFILE"));
+	g_frameskip = !(getenv("NBA_FRAMESKIP") && !atoi(getenv("NBA_FRAMESKIP")));
+	std::fprintf(stderr, "frame skip: %s | profile: %s\n", g_frameskip ? "on (1 in a row at most)" : "off", g_pf_on ? "on" : "off (NBA_PROFILE=1)");
 #endif
 	SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
 	if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0)
@@ -907,15 +1029,44 @@ int app::run()
 	m_cfgpath = path_join(m_base, "nbajam_recomp.ini");
 	load_config(m_cfgpath, m_cfg);
 	set_language(m_cfg.lang);
+#if defined(PANDORY_CABINET)
+	if (const char *s = getenv("NBA_SCALE"))
+	{
+		if (!strcmp(s, "integer")) m_cfg.integer_scale = true;
+		else if (!strcmp(s, "fit")) m_cfg.integer_scale = false;
+		else if (!strcmp(s, "stretch")) { m_cfg.integer_scale = false; m_cfg.aspect = 3; }
+	}
+#endif
+#if defined(NBA_TEST)
+	if (getenv("NBA_TEST_SIZE")) m_cfg.fullscreen = false;
+#endif
 
 	open_window();
+#if defined(NBA_TEST)
+	if (const char *s = getenv("NBA_TEST_SIZE")) { int w = 640, h = 480; std::sscanf(s, "%dx%d", &w, &h); SDL_SetWindowSize(m_win, w, h); }
+#endif
 	SDL_StopTextInput();
 	SDL_AudioSpec want{}, have{};
 	want.freq = 48000;
 	want.format = AUDIO_F32SYS;
 	want.channels = 1;
 	want.samples = 1024;
+#if defined(PANDORY_CABINET)
+	want.format = AUDIO_S16SYS;
+	// the card can be busy for a moment after the menu: retry, then try SDL's own default device
+	for (int attempt = 0; attempt < 10 && !m_audio; attempt++)
+	{
+#ifndef _WIN32
+		if (attempt == 5) unsetenv("AUDIODEV");
+#endif
+		m_audio = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
+		if (!m_audio) { std::fprintf(stderr, "audio device (try %d, AUDIODEV=%s): %s\n", attempt + 1, getenv("AUDIODEV") ? getenv("AUDIODEV") : "unset", SDL_GetError()); SDL_Delay(200); }
+	}
+	if (m_audio)
+		std::fprintf(stderr, "audio: opened, %d Hz, %d channel(s), 16-bit, %d frames, AUDIODEV=%s\n", have.freq, have.channels, have.samples, getenv("AUDIODEV") ? getenv("AUDIODEV") : "unset");
+#else
 	m_audio = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
+#endif
 	if (m_audio) SDL_PauseAudioDevice(m_audio, 0);
 	else std::fprintf(stderr, "audio device: %s\n", SDL_GetError());
 
@@ -945,7 +1096,7 @@ int app::run()
 int main(int argc, char **argv)
 {
 	SDL_SetMainReady();
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(PANDORY_CABINET)
 	// started from a file manager or Steam: keep the messages in a log next to the program
 	if (!isatty(2))
 		if (char *bp = SDL_GetBasePath())

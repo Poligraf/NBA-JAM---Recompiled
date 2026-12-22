@@ -298,5 +298,20 @@ void gl_presenter::present(const uint32_t *px, int w, int h, int shader, bool in
 		quad();
 		p_glDisable(GL_BLEND);
 	}
+#if defined(NBA_TEST)
+	if (test_shot)
+	{
+		auto rd = reinterpret_cast<void (*)(int, int, int, int, unsigned, unsigned, void *)>(SDL_GL_GetProcAddress("glReadPixels"));
+		std::vector<unsigned char> b(size_t(ww) * wh * 4);
+		rd(0, 0, ww, wh, GL_RGBA, GL_UNSIGNED_BYTE, b.data());
+		if (FILE *f = fopen(test_shot, "wb"))
+		{
+			fprintf(f, "P6\n%d %d\n255\n", ww, wh);
+			for (int y = wh - 1; y >= 0; y--) for (int x = 0; x < ww; x++) fwrite(&b[(size_t(y) * ww + x) * 4], 1, 3, f);
+			fclose(f);
+		}
+		test_shot = nullptr;
+	}
+#endif
 	SDL_GL_SwapWindow(m_win);
 }

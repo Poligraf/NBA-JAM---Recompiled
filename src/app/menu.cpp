@@ -316,6 +316,9 @@ void app::ui_capture_pad(int p)
 
 void app::open_pause_menu()
 {
+#if defined(PANDORY_CABINET)
+	cancel_start();
+#endif
 	m_menu_open = true;
 	m_page = 0;
 	m_row = 0;
@@ -325,6 +328,9 @@ void app::open_pause_menu()
 
 void app::close_menu()
 {
+#if defined(PANDORY_CABINET)
+	cancel_start();
+#endif
 	m_menu_open = false;
 	m_capture_act = -1;
 	m_next_frame = 0;
@@ -492,6 +498,13 @@ void app::draw_footer(ui_canvas &c, bool tabs)
 	c.fill_v(0, y - 10 * S, float(c.w), 60 * S, 0, kBlack, 0, kBlack, 0.6f);
 	bool pad = !m_pads.empty();
 	float x = 36 * S;
+#if defined(PANDORY_CABINET)
+	chip(c, x, y, "A", tr("Aceptar", "Accept"));
+	chip(c, x, y, "B", tr("Volver", "Back"));
+	if (tabs) { chip(c, x, y, "D / E", tr("Pestana", "Tab")); chip(c, x, y, "< >", tr("Cambiar", "Change")); }
+	(void)pad;
+	return;
+#endif
 	chip(c, x, y, pad ? "A" : tr("Intro", "Enter"), tr("Aceptar", "Accept"));
 	chip(c, x, y, pad ? "B" : "Esc", tr("Volver", "Back"));
 	if (tabs) { chip(c, x, y, pad ? "LB / RB" : "Tab", tr("Pestana", "Tab")); chip(c, x, y, pad ? tr("Izq / Der", "Left / Right") : "< >", tr("Cambiar", "Change")); }
@@ -680,7 +693,13 @@ void app::draw_launcher(ui_canvas &c)
 			c.text_wrap(F_BODY, 20 * S, px + 26 * S, ly + 6 * S, pw - 52 * S, m_why[size_t(gi)], kGold, 1);
 		else if (gsel)
 			c.text_wrap(F_BODY, 20 * S, px + 26 * S, ly + 6 * S, pw - 52 * S,
-			            tr("A / Intro: jugar.  Durante la partida, Esc o Back+Start abren el menu.", "A / Enter: play.  While playing, Esc or Back+Start open the menu."), kDim, 1);
+			            
+#if defined(PANDORY_CABINET)
+tr("A: jugar.  Durante la partida, 1 + 2 abren el menu.", "A: play.  While playing, 1 + 2 open the menu.")
+#else
+tr("A / Intro: jugar.  Durante la partida, Esc o Back+Start abren el menu.", "A / Enter: play.  While playing, Esc or Back+Start open the menu.")
+#endif
+, kDim, 1);
 	}
 	draw_footer(c, false);
 }
@@ -946,7 +965,13 @@ void app::ui_draw(ui_canvas &c)
 		std::string v = m_edit + ((SDL_GetTicks() / 400) % 2 ? "_" : " ");
 		c.fill(bx + 28 * S, by + 66 * S, bw - 56 * S, 44 * S, 8 * S, kFrame, 1);
 		c.text(F_BODY, 24 * S, bx + 40 * S, by + 72 * S, v.size() > 2 && c.text_w(F_BODY, 24 * S, v) > bw - 90 * S ? "..." + v.substr(v.size() - 60) : v, kText);
-		c.text(F_BODY, 19 * S, bx + 28 * S, by + 122 * S, tr("Intro: aceptar   Esc: cancelar   Ctrl+V: pegar   (vacia = solo roms/)", "Enter: accept   Esc: cancel   Ctrl+V: paste   (empty = roms/ only)"), kDim);
+		c.text(F_BODY, 19 * S, bx + 28 * S, by + 122 * S, 
+#if defined(PANDORY_CABINET)
+tr("A: aceptar   B: cancelar   (vacia = solo roms/)", "A: accept   B: cancel   (empty = roms/ only)")
+#else
+tr("Intro: aceptar   Esc: cancelar   Ctrl+V: pegar   (vacia = solo roms/)", "Enter: accept   Esc: cancel   Ctrl+V: paste   (empty = roms/ only)")
+#endif
+, kDim);
 	}
 	draw_toast(c);
 }

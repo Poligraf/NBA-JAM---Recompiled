@@ -43,7 +43,7 @@ if(NBA_PGO STREQUAL "USE")
   # the .gcda files of the profile run sit next to the objects (ports/pandory/pgo.sh puts them there)
   set_source_files_properties(${CORE_SRC} PROPERTIES COMPILE_OPTIONS "-fprofile-use;-fprofile-correction;-Wno-missing-profile;-Wno-coverage-mismatch")
 endif()
-set_target_properties(NBAJamRecomp PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+set_target_properties(NBAJamRecomp PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin SKIP_BUILD_RPATH ON)
 
 # Headless test tool (runs a game for N frames and writes a picture); not part of the device package.
 add_executable(cattest tools/headless/cattest.cpp src/app/games.cpp src/app/romload.cpp src/app/cheats.cpp)

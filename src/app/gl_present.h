@@ -7,6 +7,9 @@
 class gl_presenter
 {
 public:
+#if defined(NBA_TEST)
+	const char *test_shot = nullptr;   // write the window to this .ppm at the next present
+#endif
 	bool init(SDL_Window *win, std::string &err);   // window must have SDL_WINDOW_OPENGL
 	void shutdown();
 	bool ok() const { return m_ok; }

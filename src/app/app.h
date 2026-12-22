@@ -10,6 +10,7 @@
 #include <SDL.h>
 #if defined(PANDORY_CABINET)
 #include "pandory_sdl207compat.h"
+#include "pandory_keys.h"
 #endif
 #include <algorithm>
 #include <map>
@@ -152,6 +153,12 @@ private:
 	std::vector<float> m_abuf;
 	ui_canvas m_ui;
 	double m_next_frame = 0;              // seconds (SDL performance counter)
+#if defined(PANDORY_CABINET)
+	pandory::Hotkeys m_hk;                // cabinet chords (menu, quit, back)
+	pandory::StartFilter m_start_key[2];
+	bool m_skip_present = false;          // frame skip: leave the next picture undrawn
+	void cancel_start() { for (auto &f : m_start_key) f.cancel(); }
+#endif
 
 	// menu state
 	int m_page = 0, m_row = 0, m_scroll = 0;

@@ -13,7 +13,11 @@ void main() { v_uv = a_uv; gl_Position = vec4(a_pos, 0.0, 1.0); }
 
 static const char *kFragHeader = R"GLSL(
 #ifdef GL_ES
+#ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
+#else
+precision mediump float;   // Mali-400: no highp in fragment shaders
+#endif
 #endif
 uniform sampler2D u_tex;
 uniform vec2 u_src;
