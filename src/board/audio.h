@@ -24,6 +24,8 @@ public:
 		m_buf.resize(old + size_t(n));
 		generate(&m_buf[old], n);
 	}
+	// end of an emulated frame (the mixer renders once a frame): a source that works on another thread hands its jobs over here
+	virtual void frame_flush() {}
 	std::vector<float> m_buf;
 	float m_gain = 1.0f;
 protected:
@@ -52,6 +54,7 @@ public:
 		for (stream_source *s : m_sources)
 		{
 			s->update();
+			s->frame_flush();
 			const auto &b = s->m_buf;
 			if (n > 0 && !b.empty())
 			{

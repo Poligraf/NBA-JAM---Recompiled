@@ -1,5 +1,8 @@
 // williams_adpcm.cpp - see header
 #include "williams_adpcm.h"
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
 
 static constexpr XTAL ADPCM_MASTER_CLOCK = XTAL(8000000.0);
 static constexpr XTAL ADPCM_FM_CLOCK = XTAL(3579545.0);
@@ -77,13 +80,116 @@ void okim6295_source::generate(float *out, int n)
 // ---------------------------------------------------------------------------
 // YM2151 via ymfm
 // ---------------------------------------------------------------------------
+static const u32 kRingSize = 16384;   // samples, a power of two
+
+ym2151_source::ym2151_source() : m_chip(*this) {}
+
+ym2151_source::~ym2151_source()
+{
+	if (m_thread.joinable())
+	{
+		{ std::lock_guard<std::mutex> lk(m_mtx); m_quit = true; }
+		m_job_cv.notify_all();
+		m_thread.join();
+	}
+}
+
 void ym2151_source::start(running_machine &m, u32 clock, float gain)
 {
 	m_clock = clock;
 	init(m, double(m_chip.sample_rate(clock)), gain);
 	for (int i = 0; i < 2; i++)
 		m_timer[i] = m.timer_alloc([this, i](s32) { m_engine->engine_timer_expired(i); });
+	// NBA_YMHASH=count: hash of the first <count> samples delivered (the test tool compares the two modes)
+	m_hash_limit = getenv("NBA_YMHASH") ? u32(atoi(getenv("NBA_YMHASH"))) : 0;
+	m_hash = 2166136261u;
+#if defined(PANDORY_CABINET)
+	bool want = true;
+#else
+	bool want = false;
+#endif
+	if (const char *e = getenv("NBA_THREADS")) want = atoi(e) != 0;
 	m_chip.reset();
+	if (want && !m_thread.joinable())
+	{
+		m_sif.reset(new shadow_if);
+		m_shadow.reset(new ymfm::ym2151(*m_sif));
+		m_ring.assign(kRingSize, 0.0f);
+		// two frames of silence in front: the worker has a whole frame of slack
+		std::vector<float> lead(size_t(2 * (m_rate / 54.0 + 2.0)), 0.0f);
+		m_hash_skip = u32(lead.size());
+		ring_push(lead.data(), u32(lead.size()));
+		m_threaded = true;
+		m_pending.reserve(4096);
+		m_thread = std::thread([this] { worker_main(); });
+		push_op(OP_RESET, 0, 0, 0);
+	}
+}
+
+void ym2151_source::push_op(u8 kind, u8 a, u8 b, u32 n)
+{
+	m_pending.push_back(op{kind, a, b, n});
+	if (m_pending.size() >= 60000) frame_flush();   // no mixer calling: never let it grow without end
+}
+
+void ym2151_source::frame_flush()
+{
+	if (!m_threaded || m_pending.empty()) return;
+	{
+		std::lock_guard<std::mutex> lk(m_mtx);
+		m_jobs.emplace_back();
+		m_jobs.back().swap(m_pending);
+	}
+	m_job_cv.notify_one();
+	m_pending.reserve(4096);
+}
+
+void ym2151_source::ring_push(const float *v, u32 n)
+{
+	u32 w = m_wpos.load(std::memory_order_relaxed);
+	for (u32 i = 0; i < n; i++) m_ring[(w + i) & (kRingSize - 1)] = v[i];
+	m_wpos.store(w + n, std::memory_order_release);
+}
+
+void ym2151_source::worker_main()
+{
+	std::vector<op> job;
+	std::vector<float> out;
+	for (;;)
+	{
+		{
+			std::unique_lock<std::mutex> lk(m_mtx);
+			m_job_cv.wait(lk, [this] { return m_quit || !m_jobs.empty(); });
+			if (m_jobs.empty()) return;   // quitting
+			job.swap(m_jobs.front());
+			m_jobs.pop_front();
+		}
+		for (const op &o : job)
+		{
+			if (o.kind == OP_WRITE) m_shadow->write(o.a, o.b);
+			else if (o.kind == OP_RESET) m_shadow->reset();
+			else
+			{
+				out.resize(o.n);
+				ymfm::ym2151::output_data od;
+				for (u32 i = 0; i < o.n; i++)
+				{
+					m_shadow->generate(&od, 1);
+					out[i] = float(od.data[0] + od.data[1]) * (0.5f / 32768.0f);
+				}
+				// room in the ring? (the main thread empties it as it goes; it holds more than three frames)
+				while (kRingSize - (m_wpos.load(std::memory_order_relaxed) - m_rpos.load(std::memory_order_acquire)) < o.n)
+				{
+					if (m_quit) return;
+					std::this_thread::yield();
+				}
+				ring_push(out.data(), o.n);
+				{ std::lock_guard<std::mutex> lk(m_out_mtx); }
+				m_out_cv.notify_one();
+			}
+		}
+		job.clear();
+	}
 }
 
 void ym2151_source::ymfm_set_timer(uint32_t tnum, int32_t duration_in_clocks)
@@ -97,11 +203,45 @@ void ym2151_source::ymfm_set_timer(uint32_t tnum, int32_t duration_in_clocks)
 
 void ym2151_source::generate(float *out, int n)
 {
-	ymfm::ym2151::output_data o;
-	for (int i = 0; i < n; i++)
+	if (m_threaded)
 	{
-		m_chip.generate(&o, 1);
-		out[i] = float(o.data[0] + o.data[1]) * (0.5f / 32768.0f);
+		// the worker makes these samples; here we take the ones it has made (two frames' worth are always ahead)
+		push_op(OP_GEN, 0, 0, u32(n));
+		for (int got = 0; got < n;)
+		{
+			u32 r = m_rpos.load(std::memory_order_relaxed);
+			u32 avail = m_wpos.load(std::memory_order_acquire) - r;
+			if (avail == 0)
+			{
+				// not made yet: hand over what we have, then wait for the worker
+				frame_flush();
+				std::unique_lock<std::mutex> lk(m_out_mtx);
+				m_out_cv.wait_for(lk, std::chrono::milliseconds(2), [this, r] { return m_wpos.load(std::memory_order_acquire) != r; });
+				continue;
+			}
+			u32 take = std::min<u32>(avail, u32(n - got));
+			for (u32 i = 0; i < take; i++) out[got + i] = m_ring[(r + i) & (kRingSize - 1)];
+			m_rpos.store(r + take, std::memory_order_release);
+			got += int(take);
+		}
+	}
+	else
+	{
+		ymfm::ym2151::output_data o;
+		for (int i = 0; i < n; i++)
+		{
+			m_chip.generate(&o, 1);
+			out[i] = float(o.data[0] + o.data[1]) * (0.5f / 32768.0f);
+		}
+	}
+	if (m_hash_limit)
+	{
+		for (int i = 0; i < n; i++, m_delivered++)
+			if (m_delivered >= m_hash_skip && m_delivered < m_hash_skip + m_hash_limit)
+			{
+				u32 bits; std::memcpy(&bits, &out[i], 4);
+				m_hash = (m_hash ^ bits) * 16777619u;
+			}
 	}
 }
 

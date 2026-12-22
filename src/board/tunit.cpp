@@ -224,7 +224,7 @@ u32 tunit_machine::pc() const
 
 std::string tunit_machine::status() const
 {
-	return string_format("frames=%llu dma=%llu snd: cmds=%u oki=%u ym=%u dac=%u", (unsigned long long)m_frames, (unsigned long long)m_video.m_dma_count, m_sound.m_cmds, m_sound.m_oki_cmds, m_sound.m_ym_writes, m_sound.m_dac_writes);
+	return string_format("frames=%llu dma=%llu snd: cmds=%u oki=%u ym=%u dac=%u ymhash=%08x%s", (unsigned long long)m_frames, (unsigned long long)m_video.m_dma_count, m_sound.m_cmds, m_sound.m_oki_cmds, m_sound.m_ym_writes, m_sound.m_dac_writes, m_sound.ym_hash(), m_sound.ym_threaded() ? " (ym thread)" : "");
 }
 
 // ---------------------------------------------------------------------------

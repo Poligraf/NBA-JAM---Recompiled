@@ -8,6 +8,9 @@
 #include "ui_draw.h"
 
 #include <SDL.h>
+#if defined(PANDORY_CABINET)
+#include "pandory_sdl207compat.h"
+#endif
 #include <algorithm>
 #include <map>
 #include <memory>
@@ -25,9 +28,18 @@ enum { HKS_NONE, HKS_R3, HKS_L3, HKS_BACK_RB, HKS_BACK_LB, HKS_COUNT };
 struct config
 {
 	int scale = 3;
+#if defined(PANDORY_CABINET)
+	bool fullscreen = true;
+#else
 	bool fullscreen = false;
+#endif
+#if defined(PANDORY_CABINET)
+	int shader = 0;               // 0 sharp, 1 smooth, 2 scanlines, 3 CRT, 4 CRT curved (the Mali-400 is slow: sharp by default)
+	bool integer_scale = false;   // 640x480 would otherwise show the 400x254 picture at 1x
+#else
 	int shader = 3;               // 0 sharp, 1 smooth, 2 scanlines, 3 CRT, 4 CRT curved
 	bool integer_scale = true;
+#endif
 	float scan_strength = 0.6f;
 	int aspect = 0;               // 0 = 4:3, 1 = 16:9, 2 = 16:10, 3 = fill window
 	bool use_opengl = true;

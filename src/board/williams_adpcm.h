@@ -2,6 +2,13 @@
 // as used by the T-unit NBA Jam games. Logic follows MAME williamssound.cpp
 // (BSD-3-Clause, Aaron Giles) and okim6295.cpp.
 #pragma once
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <vector>
 #include "emu.h"
 #include "audio.h"
 #include "cpu/m6809/m6809.h"
@@ -30,26 +37,55 @@ private:
 	int m_command = -1;
 };
 
+// The YM2151. Its timers, status and interrupt come from the machine's own timers and the register file, never from the
+// sample generation, so the sample generation (the expensive part) can run on a worker thread: the main thread keeps the
+// real chip (writes, status, timers, IRQ), a second chip on the worker gets the same writes, in the same order and at the
+// same sample positions, and renders the audio. The sound arrives two frames late; the notes are the same, bit for bit.
 class ym2151_source : public stream_source, public ymfm::ymfm_interface
 {
 public:
-	ym2151_source() : m_chip(*this) {}
+	ym2151_source();
+	~ym2151_source();
 	void start(running_machine &m, u32 clock, float gain);
 	u8 read(offs_t offset) { update(); return m_chip.read(offset & 1); }
-	void write(offs_t offset, u8 data) { update(); m_chip.write(offset & 1, data); }
-	void reset() { m_chip.reset(); }
+	void write(offs_t offset, u8 data) { update(); m_chip.write(offset & 1, data); if (m_threaded) push_op(OP_WRITE, u8(offset & 1), data, 0); }
+	void reset() { m_chip.reset(); if (m_threaded) push_op(OP_RESET, 0, 0, 0); }
 	std::function<void(int)> irq_cb;
+	u32 debug_hash() const { return m_hash; }   // hash of the first samples delivered (NBA_YMHASH=count), for tests
+	bool threaded() const { return m_threaded; }
 	// ymfm_interface
 	void ymfm_set_timer(uint32_t tnum, int32_t duration_in_clocks) override;
 	void ymfm_update_irq(bool asserted) override { if (irq_cb) irq_cb(asserted ? ASSERT_LINE : CLEAR_LINE); }
 	void ymfm_sync_mode_write(uint8_t data) override { m_engine->engine_mode_write(data); }
 	void ymfm_sync_check_interrupts() override { m_engine->engine_check_interrupts(); }
+	void frame_flush() override;
 protected:
 	void generate(float *out, int n) override;
 private:
+	enum { OP_WRITE = 0, OP_GEN = 1, OP_RESET = 2 };
+	struct op { u8 kind, a, b; u32 n; };
+	void push_op(u8 kind, u8 a, u8 b, u32 n);
+	void worker_main();
+	void ring_push(const float *v, u32 n);
 	ymfm::ym2151 m_chip;
 	emu_timer *m_timer[2] = {};
 	u32 m_clock = 0;
+	// worker (NBA_THREADS=0 turns it off)
+	bool m_threaded = false;
+	struct shadow_if : ymfm::ymfm_interface {};   // no timers, no interrupt: it only makes sound
+	std::unique_ptr<shadow_if> m_sif;
+	std::unique_ptr<ymfm::ym2151> m_shadow;
+	std::vector<op> m_pending;                     // main thread: the ops of the frame in progress
+	std::mutex m_mtx;                              // guards m_jobs and m_quit
+	std::condition_variable m_job_cv;
+	std::deque<std::vector<op>> m_jobs;
+	std::atomic<bool> m_quit{false};
+	std::thread m_thread;
+	std::vector<float> m_ring;                     // worker -> main, single producer / single consumer
+	std::atomic<u32> m_rpos{0}, m_wpos{0};
+	std::mutex m_out_mtx;
+	std::condition_variable m_out_cv;
+	u32 m_hash = 0, m_hash_skip = 0, m_hash_limit = 0, m_delivered = 0;
 };
 
 class williams_adpcm_sound
@@ -58,6 +94,8 @@ public:
 	explicit williams_adpcm_sound(running_machine &m);
 	void start(const u8 *cpu_rom /*0x20000 u3*/, const u8 *u12, const u8 *u13, audio_mixer &mixer);
 	void reset();
+	u32 ym_hash() const { return m_ym.debug_hash(); }   // tests: hash of the first YM samples delivered (NBA_YMHASH)
+	bool ym_threaded() const { return m_ym.threaded(); }
 
 	// interface to the main board
 	void write(u16 data);

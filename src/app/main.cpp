@@ -34,6 +34,36 @@
 // ---------------------------------------------------------------------------
 static const char *kActKeys[ACT_COUNT] = { "up", "down", "left", "right", "shoot", "pass", "turbo", "start", "coin" };
 
+
+#if defined(PANDORY_CABINET)
+// Pandory DX: timing line in the log (NBA_PROFILE=1): frames a second, time in the emulation and in drawing, late frames
+static double g_pf_emu = 0, g_pf_pres = 0, g_pf_t0 = 0;
+static int g_pf_frames = 0, g_pf_late = 0;
+static bool g_pf_on = false;
+static double pf_now() { return double(SDL_GetPerformanceCounter()) / double(SDL_GetPerformanceFrequency()); }
+template <class M> static void run_frame_timed(M &m)
+{
+	if (!g_pf_on) { m->run_frame(); return; }
+	double t = pf_now();
+	m->run_frame();
+	g_pf_emu += pf_now() - t;
+}
+static void pf_frame_done()
+{
+	if (!g_pf_on) return;
+	double n = pf_now();
+	if (g_pf_t0 == 0) g_pf_t0 = n;
+	if (++g_pf_frames >= 120)
+	{
+		std::fprintf(stderr, "profile: %.1f fps | emulation %.1f ms | drawing %.1f ms | %d of %d frames late\n", g_pf_frames / (n - g_pf_t0),
+		             g_pf_emu * 1000.0 / g_pf_frames, g_pf_pres * 1000.0 / g_pf_frames, g_pf_late, g_pf_frames);
+		g_pf_t0 = n; g_pf_frames = 0; g_pf_emu = g_pf_pres = 0; g_pf_late = 0;
+	}
+}
+#else
+#define run_frame_timed(m) (m)->run_frame()
+#endif
+
 void config::reset_keys()
 {
 	static const SDL_Scancode def[4][ACT_COUNT] = {
@@ -43,7 +73,18 @@ void config::reset_keys()
 		{ SDL_SCANCODE_KP_8, SDL_SCANCODE_KP_2, SDL_SCANCODE_KP_4, SDL_SCANCODE_KP_6, SDL_SCANCODE_KP_0, SDL_SCANCODE_KP_PERIOD, SDL_SCANCODE_KP_ENTER, SDL_SCANCODE_3, SDL_SCANCODE_7 },
 		{ SDL_SCANCODE_I, SDL_SCANCODE_K, SDL_SCANCODE_J, SDL_SCANCODE_L, SDL_SCANCODE_H, SDL_SCANCODE_SEMICOLON, SDL_SCANCODE_U, SDL_SCANCODE_4, SDL_SCANCODE_8 },
 	};
+#if defined(PANDORY_CABINET)
+	// Pandory DX cabinet: buttons A, B, C (1st player) and K, L, M (2nd); Start 1 and 2; coin I and 9 (the Select keys)
+	static const SDL_Scancode cab[2][ACT_COUNT] = {
+		{ SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT, SDL_SCANCODE_A, SDL_SCANCODE_B, SDL_SCANCODE_C, SDL_SCANCODE_1, SDL_SCANCODE_I },
+		{ SDL_SCANCODE_PAGEUP, SDL_SCANCODE_PAGEDOWN, SDL_SCANCODE_HOME, SDL_SCANCODE_END, SDL_SCANCODE_K, SDL_SCANCODE_L, SDL_SCANCODE_M, SDL_SCANCODE_2, SDL_SCANCODE_9 },
+	};
 	std::memcpy(keys, def, sizeof(keys));
+	std::memcpy(keys[0], cab[0], sizeof(cab[0]));
+	std::memcpy(keys[1], cab[1], sizeof(cab[1]));
+#else
+	std::memcpy(keys, def, sizeof(keys));
+#endif
 }
 
 void config::reset_pad()
@@ -296,7 +337,11 @@ void app::set_language(int lang)
 	{
 		// follow the system language (Spanish -> castellano, anything else -> English)
 		g_lang_en = true;
+		#if defined(PANDORY_CABINET)
+		if (SDL_Locale *loc = nullptr)   // SDL 2.0.7 has no SDL_GetPreferredLocales
+#else
 		if (SDL_Locale *loc = SDL_GetPreferredLocales())
+#endif
 		{
 			if (loc[0].language && std::string(loc[0].language) == "es") g_lang_en = false;
 			SDL_free(loc);
@@ -323,8 +368,15 @@ void app::open_window()
 	Uint32 fs = m_cfg.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0;
 	if (m_cfg.use_opengl)
 	{
+#if defined(PANDORY_CABINET)
+		// the Mali-400 gives OpenGL ES 2.0 only
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#else
 		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
 		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+#endif
 		SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
 		m_win = SDL_CreateWindow("NBA JAM Recomp", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h,
 			SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL | SDL_WINDOW_ALLOW_HIGHDPI | fs);
@@ -538,6 +590,10 @@ void app::poll_events()
 				if (in_game)
 				{
 					if (k == SDLK_ESCAPE || k == SDLK_F1 || k == SDLK_p || k == SDLK_PAUSE) open_pause_menu();
+#if defined(PANDORY_CABINET)
+					// Start 1 + Start 2 together: the pause menu (the cabinet has no Escape)
+					if (!e.key.repeat && ((k == SDLK_1 && SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_2]) || (k == SDLK_2 && SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_1]))) { open_pause_menu(); break; }
+#endif
 					if (m_mach && !m_net_game)
 					{
 						if (k == SDLK_F2) { m_test = !m_test; message(m_test ? tr("Interruptor TEST: ON (menu de servicio)", "TEST switch: ON (service menu)") : tr("Interruptor TEST: OFF", "TEST switch: OFF"), 2000); }
@@ -554,6 +610,12 @@ void app::poll_events()
 					case SDLK_RIGHT: ui_key(UK_RIGHT); break;
 					case SDLK_RETURN: case SDLK_KP_ENTER: case SDLK_SPACE: ui_key(UK_OK); break;
 					case SDLK_ESCAPE: case SDLK_BACKSPACE: ui_key(UK_BACK); break;
+#if defined(PANDORY_CABINET)
+					// cabinet buttons in the menus: A (or K) chooses, B (or L) goes back, D / E change tab
+					case SDLK_a: case SDLK_k: ui_key(UK_OK); break;
+					case SDLK_b: case SDLK_l: ui_key(UK_BACK); break;
+					case SDLK_d: ui_key(UK_PREV); break;
+#endif
 					case SDLK_TAB: ui_key((e.key.keysym.mod & KMOD_SHIFT) ? UK_PREV : UK_NEXT); break;
 					case SDLK_PAGEUP: case SDLK_q: ui_key(UK_PREV); break;
 					case SDLK_PAGEDOWN: case SDLK_e: ui_key(UK_NEXT); break;
@@ -607,7 +669,11 @@ cabinet_inputs app::gather_inputs()
 		q.start = v[ACT_START]; q.coin = v[ACT_COIN];
 	}
 	in.test = m_test;
+	#if defined(PANDORY_CABINET)
+	in.service = ks[SDL_SCANCODE_0] != 0;   // 9 is the 2nd player's coin on the cabinet
+#else
 	in.service = ks[SDL_SCANCODE_9] != 0;
+#endif
 	return in;
 }
 
@@ -719,7 +785,7 @@ bool app::game_step()
 			cabinet_inputs local = gather_inputs();
 			cabinet_inputs in = m_net.frame_inputs(local.p[0]);
 			m_mach->set_inputs(in);
-			m_mach->run_frame();
+			run_frame_timed(m_mach);
 			m_net.frame_done(m_mach->state_hash());
 			ran = true;
 		}
@@ -729,7 +795,7 @@ bool app::game_step()
 		m_mach->set_inputs(gather_inputs());
 		for (auto *c : current_cheats())
 			if (c->kind == cheat_kind::hold && cheat_on(*c)) cheat_hold(*m_mach, *c);
-		m_mach->run_frame();
+		run_frame_timed(m_mach);
 		ran = true;
 	}
 	if (ran)
@@ -791,7 +857,13 @@ void app::frame()
 		{
 			const ui_canvas *ui = nullptr;
 			if (show_ui) { ui_draw(m_ui); ui = &m_ui; }
+#if defined(PANDORY_CABINET)
+			double pf_t = g_pf_on ? pf_now() : 0;
 			present(m_mach->frame(), m_mach->width(), m_mach->height(), ui);
+			if (g_pf_on) g_pf_pres += pf_now() - pf_t;
+#else
+			present(m_mach->frame(), m_mach->width(), m_mach->height(), ui);
+#endif
 		}
 		// pace to the game's own refresh rate (~54.7 Hz on these boards); menus at ~60 Hz
 		double hz = m_menu_open && !m_net_game ? 60.0 : m_mach->refresh_hz();
@@ -802,6 +874,10 @@ void app::frame()
 		bool behind = m_net_game && m_net.buffered() > m_net.delay() + 1;
 		if (wait > 0 && !behind) std::this_thread::sleep_for(std::chrono::duration<double>(wait));
 		else if (wait < -0.1) m_next_frame = now;
+#if defined(PANDORY_CABINET)
+		if (wait < 0 && ran && !m_menu_open) g_pf_late++;
+		if (ran && !m_menu_open) pf_frame_done();
+#endif
 		return;
 	}
 	ui_draw(m_ui);
@@ -811,6 +887,9 @@ void app::frame()
 
 int app::run()
 {
+#if defined(PANDORY_CABINET)
+	g_pf_on = getenv("NBA_PROFILE") && atoi(getenv("NBA_PROFILE"));
+#endif
 	SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
 	if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0)
 	{
