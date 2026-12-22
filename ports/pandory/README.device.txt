@@ -1,4 +1,4 @@
-NBA JAM RECOMP for the Pandory DX  (test build, not yet tried on the device)
+NBA JAM RECOMP for the Pandory DX  (test build)
 ============================================================================
 Midway's NBA Jam and NBA Hangtime arcade games on emulated T-Unit / Wolf-Unit boards
 (https://github.com/PocketLucho/NBA-JAM---Recompiled, commit 1ef95ecf). No game data is included.
@@ -23,6 +23,9 @@ CONTROLS
   The volume knob sets the volume.
 
 SPEED AND PICTURE
+  FASTER: translate the game's program on your PC, from your own ROMs (ports/pandory/build_module.sh in the source),
+  and copy the result to  <card>/pandory/nbajam/recomp/<game>.so . The log then says "recomp <game>: attached".
+  Delete the file to go back to the interpreter.
   The boards run at 54.7 Hz. A picture is left out when the game falls behind (never two in a row).
   Switches, to put before  NBA_PROFILE=1  in nbajam.sh:
     NBA_FRAMESKIP=0   draw every frame

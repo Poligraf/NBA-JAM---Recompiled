@@ -37,3 +37,16 @@ The static recompiler (`tools/recomp`) needs a compiler and the ROMs: it is not 
 Added after the first test build: `pandory_keys.h` (chords, Start filter), S16 audio (the box's `internal` PCM turns float into
 static), frame skip (`NBA_FRAMESKIP=0` off), `display:` / `video:` / `key:` / `audio:` log lines, `NBA_SCALE`, no second log file,
 a `mediump` fallback in the shaders (the Mali-400 has no `highp` in fragment shaders), P no longer pauses (it is player 2's button 6).
+
+## Translated program module (speed)
+
+`build_module.sh` translates a game's TMS34010 program from your own ROMs into `recomp/<game>.so`, which the game loads instead
+of interpreting that code:
+
+```sh
+bash ports/pandory/build_module.sh --roms <folder with the zips> --gcc <gcc13 folder> --sdk /opt/pandorydx
+```
+
+It builds the translator for the PC, plays 6000 scripted frames to find missed addresses, checks that those frames are identical to
+the interpreter's, and compiles the module in `build/module/recomp/`. Copy it to `pandory/nbajam/recomp/` on the card. The module
+and the generated C++ come from the ROMs: never commit or publish them.
