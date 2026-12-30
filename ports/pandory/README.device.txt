@@ -23,9 +23,9 @@ CONTROLS
   The volume knob sets the volume.
 
 SPEED AND PICTURE
-  FASTER: translate the game's program on your PC, from your own ROMs (ports/pandory/build_module.sh in the source),
-  and copy the result to  <card>/pandory/nbajam/recomp/<game>.so . The log then says "recomp <game>: attached".
-  Delete the file to go back to the interpreter.
+  FASTER (optional): the module builder (nbajam-module-builder-linux.tar.gz, or -windows.zip; separate downloads) translates the
+  game's program from YOUR ROM on a PC and gives pandory/nbajam/recomp/<game>.so, to copy onto the card. The log then says
+  "recomp <game>: attached". Delete the recomp folder to go back to the original program.
   The boards run at 54.7 Hz. A picture is left out when the game falls behind (never two in a row).
   Switches, to put before  NBA_PROFILE=1  in nbajam.sh:
     NBA_FRAMESKIP=0   draw every frame

@@ -63,3 +63,11 @@ g++ -std=c++20 -O2 -w -Isrc/emu -Isrc/mame -Isrc/board -Isrc ports/pandory/tests
 ```
 
 A picture that the frame skip leaves out is not composed either (`arcade_machine::set_drawing`).
+
+## Module builder kits (for users)
+
+`ports/pandory/kit/make-kit.sh <sdk folder with gcc13/ and pandorydx/> [out]` makes `nbajam-module-builder-linux.tar.gz` and
+`nbajam-module-builder-windows.zip`: the committed source, the GCC 13.3 ARM compiler and the device sysroot, and `build-modules.sh`.
+The user points it at a ROM folder and gets `output/pandory/nbajam/recomp/<game>.so`. Each module is checked on the PC (6000 frames
+identical to the interpreter) before it is kept. The Windows kit runs the same builder in WSL (Ubuntu 24.04): `builder/windows.ps1`
+and `windows-run.sh`; a Mac kit is not made. Never put the kits' output in a release: it comes from the user's ROMs.
