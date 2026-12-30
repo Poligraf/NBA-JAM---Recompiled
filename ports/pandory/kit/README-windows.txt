@@ -40,7 +40,7 @@ IF YOU WANT TO UNDO IT
   Delete pandory/nbajam/recomp/ on the card: the game goes back to the original program.
 
 IF SOMETHING GOES WRONG
-  Take a picture or copy of the whole black window and send it, with output\logs\<game>.log if there is one. On the Pandory,
-  the game writes nbajam.log in its folder; it says "recomp <game>: attached" when a module is used, or why not.
+  Take a picture or copy of the whole black window and send it, with output\logs\<game>.log if there is one. With an empty file named "debug" in
+  pandory/nbajam/ on the card, the game writes nbajam.log there; it says "recomp <game>: attached" when a module is used, or why not.
 
 Source and licences: source\ (LICENSE), the compiler in sdk\gcc13 is GCC 13.3 from Ubuntu 24.04 (GPL, its sources are Ubuntu's).

@@ -1,4 +1,4 @@
-NBA JAM RECOMP for the Pandory DX  (test build)
+NBA JAM RECOMP for the Pandory DX
 ============================================================================
 Midway's NBA Jam and NBA Hangtime arcade games on emulated T-Unit / Wolf-Unit boards
 (https://github.com/PocketLucho/NBA-JAM---Recompiled, commit 1ef95ecf). No game data is included.
@@ -24,10 +24,10 @@ CONTROLS
 
 SPEED AND PICTURE
   FASTER (optional): the module builder (nbajam-module-builder-linux.tar.gz, or -windows.zip; separate downloads) translates the
-  game's program from YOUR ROM on a PC and gives pandory/nbajam/recomp/<game>.so, to copy onto the card. The log then says
-  "recomp <game>: attached". Delete the recomp folder to go back to the original program.
+  game's program from YOUR ROM on a PC and gives pandory/nbajam/recomp/<game>.so, to copy onto the card.
+  Delete the recomp folder to go back to the original program. NBA Jam runs at full speed without it.
   The boards run at 54.7 Hz. A picture is left out when the game falls behind (never two in a row).
-  Switches, to put before  NBA_PROFILE=1  in nbajam.sh:
+  Switches, to put before  NBA_PROFILE=$PROFILE  in nbajam.sh:
     NBA_FRAMESKIP=0   draw every frame
     NBA_OVERLAP=0     never start the next frame while a picture is still being drawn (slower)
     NBA_THREADS=0     make the FM sound on the main thread (if anything sounds wrong)
@@ -36,7 +36,7 @@ SPEED AND PICTURE
 
 FILES
   norecomp            an empty file with this name makes the game ignore recomp/ (the original program; the log says so)
-  nbajam.log          the log, with a "profile:" line every 120 frames (an empty file "nolog" turns it off)
+  debug               an empty file with this name makes the game write nbajam.log here (for a problem report)
   nbajam_recomp.ini   settings (delete it to reset);  saves/  NVRAM;  screenshots/
 
 Licences: LICENSE.txt and licenses/.

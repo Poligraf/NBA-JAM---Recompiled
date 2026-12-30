@@ -1,4 +1,4 @@
-# NBA Jam Recomp for the Pandory DX (test build)
+# NBA Jam Recomp for the Pandory DX
 
 Upstream: https://github.com/PocketLucho/NBA-JAM---Recompiled, commit **1ef95ecf784db1df667c02850ff082843e52ea9b**
 (2026-12-04). `nbajam-pandory.patch` applies to exactly that tree.
