@@ -20,6 +20,10 @@ done
 [ -d "$ROMS" ] && [ -d "$GCC" ] || { echo "usage: build_module.sh --roms <folder> --gcc <gcc13 folder> [--sdk] [--game] [--out]" >&2; exit 1; }
 ROMS=$(realpath "$ROMS"); GCC=$(realpath "$GCC"); OUT=$(realpath -m "${OUT:-$ROOT/build/module}")
 JOBS=$(nproc 2>/dev/null || echo 4)
+# one compile can need 450 MB: no more at once than fit in the free memory (WSL gets only half of the PC's)
+MEM=$(awk '/^MemAvailable:/ {print int($2 / 1024 / 600)}' /proc/meminfo 2>/dev/null); MEM=${MEM:-$JOBS}; [ "$MEM" -ge 1 ] || MEM=1
+[ "$JOBS" -le "$MEM" ] || JOBS=$MEM
+export JOBS
 cd "$ROOT"
 
 echo "== translator (PC build)"

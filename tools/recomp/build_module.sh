@@ -10,7 +10,7 @@ case "$OUT" in
   *) FLAGS="$FLAGS -fPIC"; LINK="-shared" ;;
 esac
 cd "$GEN"
-JOBS=$(nproc 2>/dev/null || echo 4)
+JOBS=${JOBS:-$(nproc 2>/dev/null || echo 4)}
 export FLAGS CXX
 xargs -a "rc_$GAME.files" -P "$JOBS" -I{} sh -c '$CXX $FLAGS -c "{}" -o "{}.o" || exit 255'
 $CXX $FLAGS $LINK -o "$OUT" $(sed 's/$/.o/' "rc_$GAME.files")
