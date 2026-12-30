@@ -8,6 +8,9 @@
 #include "lang.h"
 #include "miniz.h"
 #include "shaders.h"
+#if defined(PANDORY_CABINET) && !defined(NBA_TEST)
+#include "pandory_log.h"
+#endif
 
 #ifdef _WIN32
 #define RC_EXT ".dll"
@@ -37,7 +40,7 @@ static const char *kActKeys[ACT_COUNT] = { "up", "down", "left", "right", "shoot
 
 #if defined(PANDORY_CABINET)
 // Pandory DX: timing line in the log (NBA_PROFILE=1): frames a second, time in the emulation and in drawing, late frames
-static double g_pf_emu = 0, g_pf_pres = 0, g_pf_t0 = 0;
+static double g_pf_last = 0, g_pf_emu = 0, g_pf_pres = 0, g_pf_t0 = 0;
 static int g_pf_frames = 0, g_pf_late = 0;
 static bool g_pf_on = false;
 static double pf_now() { return double(SDL_GetPerformanceCounter()) / double(SDL_GetPerformanceFrequency()); }
@@ -46,10 +49,10 @@ template <class M> static void run_frame_timed(M &m)
 	if (!g_pf_on) { m->run_frame(); return; }
 	double t = pf_now();
 	m->run_frame();
-	g_pf_emu += pf_now() - t;
+	g_pf_last = pf_now() - t;                // (maybe on the board's thread: the main one adds it up when the frame is done)
 }
-static int g_pf_skipped = 0;
-static bool g_frameskip = true;
+static int g_pf_skipped = 0, g_pf_ahead = 0;
+static bool g_frameskip = true, g_overlap = true;
 static void pf_frame_done()
 {
 	if (!g_pf_on) return;
@@ -57,9 +60,9 @@ static void pf_frame_done()
 	if (g_pf_t0 == 0) g_pf_t0 = n;
 	if (++g_pf_frames >= 120)
 	{
-		std::fprintf(stderr, "profile: %.1f fps | emulation %.1f ms | drawing %.1f ms | %d of %d frames late, %d pictures skipped\n", g_pf_frames / (n - g_pf_t0),
-		             g_pf_emu * 1000.0 / g_pf_frames, g_pf_pres * 1000.0 / g_pf_frames, g_pf_late, g_pf_frames, g_pf_skipped);
-		g_pf_t0 = n; g_pf_frames = 0; g_pf_emu = g_pf_pres = 0; g_pf_late = 0; g_pf_skipped = 0;
+		std::fprintf(stderr, "profile: %.1f fps | emulation %.1f ms | drawing %.1f ms | %d of %d frames late, %d started during drawing, %d pictures skipped\n", g_pf_frames / (n - g_pf_t0),
+		             g_pf_emu * 1000.0 / g_pf_frames, g_pf_pres * 1000.0 / g_pf_frames, g_pf_late, g_pf_frames, g_pf_ahead, g_pf_skipped);
+		g_pf_t0 = n; g_pf_frames = 0; g_pf_emu = g_pf_pres = 0; g_pf_late = 0; g_pf_skipped = 0; g_pf_ahead = 0;
 	}
 }
 #if defined(NBA_TEST)
@@ -788,7 +791,7 @@ bool app::start_game(int index, bool net_client)
 	m_version = m_cat->version_label(g);
 #if defined(PANDORY_CABINET)
 	cancel_start();
-	m_skip_present = false;
+	m_skip_present = m_ahead = false;
 #endif
 	if (!net_client)
 	{
@@ -815,8 +818,33 @@ bool app::start_game(int index, bool net_client)
 	return true;
 }
 
+#if defined(PANDORY_CABINET)
+void app::kick_frame(bool draw)
+{
+	m_mach->set_drawing(draw);
+	m_mach->set_inputs(gather_inputs());
+	for (auto *c : current_cheats())
+		if (c->kind == cheat_kind::hold && cheat_on(*c)) cheat_hold(*m_mach, *c);
+#if defined(NBA_TEST)
+	if (nbatest::g_frames)
+	{
+		const int n = ++nbatest::g_kicked;
+		m_mach->set_inputs(nbatest::play(n));
+		m_emu.kick([m = m_mach.get(), n, draw] { if (nbatest::g_emu_ms) SDL_Delay(Uint32(nbatest::g_emu_ms)); run_frame_timed(m); nbatest::frame_done(*m, n, draw); });
+		if (n >= nbatest::g_frames) m_quit = true;
+		return;
+	}
+#endif
+	m_emu.kick([m = m_mach.get()] { run_frame_timed(m); });
+}
+#endif
+
 void app::stop_game()
 {
+#if defined(PANDORY_CABINET)
+	m_emu.finish();
+	m_ahead = false;
+#endif
 	// a netplay client never overwrites its own NVRAM with the host's
 	bool save = !(m_net_game && m_net.role() == netplay::mode::client);
 	if (m_mach && m_cur_game >= 0 && save)
@@ -893,14 +921,22 @@ bool app::game_step()
 	}
 	else if (!m_menu_open)
 	{
+#if defined(PANDORY_CABINET)
+		if (!m_ahead) { kick_frame(!m_skip_present || m_shot); m_emu.finish(); }
+		m_ahead = false;                 // (a frame run ahead is already there: frame() waited for it)
+#else
 		m_mach->set_inputs(gather_inputs());
 		for (auto *c : current_cheats())
 			if (c->kind == cheat_kind::hold && cheat_on(*c)) cheat_hold(*m_mach, *c);
 		run_frame_timed(m_mach);
+#endif
 		ran = true;
 	}
 	if (ran)
 	{
+#if defined(PANDORY_CABINET)
+		g_pf_emu += g_pf_last;
+#endif
 		m_abuf.clear();
 		m_mach->take_audio(m_abuf);
 		if (m_audio && !m_abuf.empty())
@@ -927,6 +963,9 @@ bool app::game_step()
 // ---------------------------------------------------------------------------
 void app::frame()
 {
+#if defined(PANDORY_CABINET)
+	m_emu.finish();                          // from here to kick_frame() the board belongs to this thread
+#endif
 #if defined(NBA_TEST)
 	nbatest::feed();
 	if (const char *x = getenv("NBA_TEST_EXIT"); x && nbatest::pass >= atoi(x)) { std::fprintf(stderr, "ST exit screen=%d menu=%d game=%d\n", int(m_screen), m_menu_open, m_cur_game); m_quit = true; }
@@ -962,9 +1001,10 @@ void app::frame()
 	if (m_screen == screen::game && m_mach)
 	{
 #if defined(PANDORY_CABINET)
-		// a picture that will be left out is not composed either
-		const bool leave_out = m_skip_present && !m_menu_open && !m_net_game && !m_shot;
-		m_mach->set_drawing(!leave_out);
+		// a picture that will be left out is not composed either (a frame run ahead was composed as decided then)
+		double frame_hz = 0;
+		const bool leave_out = m_skip_present && !m_menu_open && !m_net_game && (m_ahead || !m_shot);
+		if (m_net_game) m_mach->set_drawing(true);
 #endif
 		bool ran = game_step();
 		if (m_screen != screen::game || !m_mach) return;
@@ -985,15 +1025,47 @@ void app::frame()
 			const ui_canvas *ui = nullptr;
 			if (show_ui) { ui_draw(m_ui); ui = &m_ui; }
 #if defined(PANDORY_CABINET)
-			double pf_t = g_pf_on ? pf_now() : 0;
-			present(m_mach->frame(), m_mach->width(), m_mach->height(), ui);
-			if (g_pf_on) g_pf_pres += pf_now() - pf_t;
+			// When drawing would run into the next frame's time, that frame is started now, on the other core. The picture being
+			// drawn stays untouched: the board composes the next one in a second buffer.
+			const u32 *px = m_mach->frame();
+			const int pw = m_mach->width(), ph = m_mach->height();
+			frame_hz = m_mach->refresh_hz();
+#if defined(NBA_TEST)
+			if (nbatest::g_hz) frame_hz = nbatest::g_hz;
+			const u64 before = nbatest::g_frames ? nbatest::pic_hash(px, pw * ph) : 0;
+#endif
+			double t0 = pf_now();
+			if (frame_hz >= 30 && g_overlap && ran && !m_menu_open && !m_net_game && !m_shot && m_next_frame > 0)
+			{
+				const double due = m_next_frame + 1.0 / frame_hz;
+				if (t0 + m_draw_time > due)
+				{
+					if (t0 > due) g_pf_late++;
+					m_skip_present = g_frameskip && t0 > due + 0.5 / frame_hz;
+					SDL_PumpEvents();
+					kick_frame(!m_skip_present);
+					m_ahead = true;
+					g_pf_ahead++;
+				}
+			}
+			present(px, pw, ph, ui);
+#if defined(NBA_TEST)
+			if (nbatest::g_draw_ms) SDL_Delay(Uint32(nbatest::g_draw_ms));
+			if (nbatest::g_frames && nbatest::pic_hash(px, pw * ph) != before) { nbatest::g_torn++; std::fprintf(stderr, "FAIL: the picture changed while it was drawn\n"); }
+#endif
+			double dt = pf_now() - t0;
+			m_draw_time += (std::clamp(dt, 0.001, 0.008) - m_draw_time) * 0.1;
+			if (g_pf_on) g_pf_pres += dt;
 #else
 			present(m_mach->frame(), m_mach->width(), m_mach->height(), ui);
 #endif
 		}
 		// pace to the game's own refresh rate (~54.7 Hz on these boards); menus at ~60 Hz
+#if defined(PANDORY_CABINET)
+		double hz = m_menu_open && !m_net_game ? 60.0 : frame_hz > 0 ? frame_hz : m_mach->refresh_hz();   // (not the board's: it may be running)
+#else
 		double hz = m_menu_open && !m_net_game ? 60.0 : m_mach->refresh_hz();
+#endif
 		if (hz < 30 || hz > 120) hz = 60;
 		if (m_next_frame <= 0) m_next_frame = now;
 		m_next_frame += 1.0 / hz;
@@ -1002,9 +1074,9 @@ void app::frame()
 		if (wait > 0 && !behind) std::this_thread::sleep_for(std::chrono::duration<double>(wait));
 		else if (wait < -0.1) m_next_frame = now;
 #if defined(PANDORY_CABINET)
-		if (wait < 0 && ran && !m_menu_open) g_pf_late++;
+		if (wait < 0 && ran && !m_menu_open && !m_ahead) g_pf_late++;
 		// more than half a frame late: leave the next picture out (never two in a row; game and sound go on)
-		if (g_frameskip && ran && !skip && !m_menu_open && wait < -0.5 / hz) m_skip_present = true;
+		if (g_frameskip && ran && !skip && !m_menu_open && !m_ahead && wait < -0.5 / hz) m_skip_present = true;
 		if (ran && !m_menu_open) pf_frame_done();
 #endif
 		return;
@@ -1019,7 +1091,8 @@ int app::run()
 #if defined(PANDORY_CABINET)
 	g_pf_on = getenv("NBA_PROFILE") && atoi(getenv("NBA_PROFILE"));
 	g_frameskip = !(getenv("NBA_FRAMESKIP") && !atoi(getenv("NBA_FRAMESKIP")));
-	std::fprintf(stderr, "frame skip: %s | profile: %s\n", g_frameskip ? "on (1 in a row at most)" : "off", g_pf_on ? "on" : "off (NBA_PROFILE=1)");
+	g_overlap = !(getenv("NBA_OVERLAP") && !atoi(getenv("NBA_OVERLAP")));
+	std::fprintf(stderr, "frame skip: %s | next frame during drawing: %s | profile: %s\n", g_frameskip ? "on (1 in a row at most)" : "off", g_overlap ? "on" : "off", g_pf_on ? "on" : "off (NBA_PROFILE=1)");
 #endif
 	SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
 	if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0)
@@ -1105,6 +1178,9 @@ int app::run()
 int main(int argc, char **argv)
 {
 	SDL_SetMainReady();
+#if defined(PANDORY_CABINET) && !defined(NBA_TEST)
+	pandory::LogThread log_thread;
+#endif
 #if !defined(_WIN32) && !defined(PANDORY_CABINET)
 	// started from a file manager or Steam: keep the messages in a log next to the program
 	if (!isatty(2))

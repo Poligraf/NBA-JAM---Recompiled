@@ -29,6 +29,7 @@ SPEED AND PICTURE
   The boards run at 54.7 Hz. A picture is left out when the game falls behind (never two in a row).
   Switches, to put before  NBA_PROFILE=1  in nbajam.sh:
     NBA_FRAMESKIP=0   draw every frame
+    NBA_OVERLAP=0     never start the next frame while a picture is still being drawn (slower)
     NBA_THREADS=0     make the FM sound on the main thread (if anything sounds wrong)
     NBA_SOUND_THREAD=0  run the sound board on the main thread (NBA Jam and T.E.; slower)
     NBA_SCALE=integer | fit | stretch

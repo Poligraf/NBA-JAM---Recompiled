@@ -37,6 +37,29 @@ static void feed()
 		SDL_PushEvent(&e);
 	}
 }
+// overlap_test.sh: NBA_TEST_FRAMES=n plays n frames of the real game by script (inputs depend on the frame number only) and quits;
+// NBA_TEST_HASH=file gets one line a frame; NBA_TEST_HZ=pace, NBA_TEST_DRAW_MS / NBA_TEST_EMU_MS slow one side down.
+static int env_int(const char *n, int d) { const char *e = getenv(n); return e ? atoi(e) : d; }
+static const int g_frames = env_int("NBA_TEST_FRAMES", 0), g_draw_ms = env_int("NBA_TEST_DRAW_MS", 0), g_emu_ms = env_int("NBA_TEST_EMU_MS", 0), g_hz = env_int("NBA_TEST_HZ", 0);
+static int g_kicked = 0, g_torn = 0;
+static cabinet_inputs play(int f)
+{
+	cabinet_inputs in{};
+	if (f >= 600 && f < 606) in.p[0].shoot = true;
+	if (f >= 900 && f < 906) in.p[0].start = true;
+	if (f > 960 && (f % 50) < 4) in.p[0].shoot = true;
+	if (f > 1400 && (f % 200) < 60) in.p[0].right = true;
+	if (f > 1400 && (f % 90) < 5) in.p[0].turbo = true;
+	return in;
+}
+static u64 pic_hash(const u32 *p, int n) { u64 h = 1469598103934665603ull; for (int i = 0; i < n; i++) h = (h ^ p[i]) * 1099511628211ull; return h; }
+static void frame_done(arcade_machine &m, int n, bool drawn)
+{
+	static FILE *f = getenv("NBA_TEST_HASH") ? fopen(getenv("NBA_TEST_HASH"), "w") : nullptr;
+	if (!f) return;
+	fprintf(f, "%d %08x %016llx\n", n, m.state_hash(), drawn ? (unsigned long long)pic_hash(m.frame(), m.width() * m.height()) : 0ull);
+	if (n == g_frames) fflush(f);
+}
 struct fake_machine : arcade_machine
 {
 	std::vector<u32> px = std::vector<u32>(400 * 254);

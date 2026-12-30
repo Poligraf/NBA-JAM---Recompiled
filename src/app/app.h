@@ -11,6 +11,7 @@
 #if defined(PANDORY_CABINET)
 #include "pandory_sdl207compat.h"
 #include "pandory_keys.h"
+#include "pandory_worker.h"
 #endif
 #include <algorithm>
 #include <map>
@@ -157,6 +158,10 @@ private:
 	pandory::Hotkeys m_hk;                // cabinet chords (menu, quit, back)
 	pandory::StartFilter m_start_key[2];
 	bool m_skip_present = false;          // frame skip: leave the next picture undrawn
+	pandory::Worker m_emu;                // the board runs here
+	bool m_ahead = false;                 // the next frame was already given to m_emu (while a picture was drawn)
+	double m_draw_time = 0.004;           // seconds a picture takes to draw, smoothed
+	void kick_frame(bool draw);           // gives one frame, with the inputs of now, to m_emu
 	void cancel_start() { for (auto &f : m_start_key) f.cancel(); }
 #endif
 

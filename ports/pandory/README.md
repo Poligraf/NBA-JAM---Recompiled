@@ -71,3 +71,14 @@ A picture that the frame skip leaves out is not composed either (`arcade_machine
 The user points it at a ROM folder and gets `output/pandory/nbajam/recomp/<game>.so`. Each module is checked on the PC (6000 frames
 identical to the interpreter) before it is kept. The Windows kit runs the same builder in WSL (Ubuntu 24.04): `builder/windows.ps1`
 and `windows-run.sh`; a Mac kit is not made. Never put the kits' output in a release: it comes from the user's ROMs.
+
+## Emulation and drawing on two cores
+
+The board runs on its own thread (`pandory_worker.h`). When drawing a picture would run into the next frame's time, that frame is started
+at once and the picture is drawn meanwhile; the boards compose into a second buffer, so the picture being drawn never changes.
+`NBA_OVERLAP=0` turns it off. The log is written by a thread too (`pandory_log.h`): the card makes every write wait.
+Tests: `ports/pandory/tests/overlap_test.sh <folder with nbajam.zip>` (same frames with and without, race detector, one core, quitting) and
+`fastdiv_test.cpp` (the clock's 64-bit divisions).
+
+New profile for the build: configure with `-DNBA_PGO=GEN`, build `cattest`, run it under qemu-arm with `NBA_SOUND_THREAD=1 NBA_THREADS=1`
+(3200 frames of NBA Jam, 8 minutes), and give build.sh a folder with the `.gcda` files under `CMakeFiles/NBAJamRecomp.dir/`.

@@ -91,7 +91,7 @@ private:
 	int m_prot_index = 0;
 	const u32 *m_prot_table = nullptr;
 
-	std::vector<u32> m_frame;
+	std::vector<u32> m_frame, m_back;   // the last finished picture, the one being composed
 	int m_vis_w = 400, m_vis_h = 254;
 	u64 m_frames = 0;
 };

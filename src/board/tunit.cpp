@@ -140,17 +140,20 @@ void tunit_machine::capture_frame()
 	screen_device &scr = m_machine.screen();
 	const rectangle &vis = scr.visible_area();
 	int w = vis.width(), h = vis.height();
-	if (w != m_vis_w || h != m_vis_h)
+	const bool resized = w != m_vis_w || h != m_vis_h;
+	if (resized)
 	{
 		m_vis_w = w; m_vis_h = h;
-		m_frame.assign(size_t(w) * h, 0);
+		m_back.assign(size_t(w) * h, 0);
 	}
+	m_back.resize(size_t(w) * h);
 	if (m_drawing) for (int y = 0; y < h; y++)
 	{
 		const u16 *src = &scr.m_bitmap.pix(vis.min_y + y, vis.min_x);
-		u32 *dst = &m_frame[size_t(y) * w];
+		u32 *dst = &m_back[size_t(y) * w];
 		for (int x = 0; x < w; x++) dst[x] = m_pens[src[x] & 0x7fff];
 	}
+	if (m_drawing || resized) m_frame.swap(m_back);   // whoever still draws the last picture keeps it unchanged until the next frame
 	m_frames++;
 }
 

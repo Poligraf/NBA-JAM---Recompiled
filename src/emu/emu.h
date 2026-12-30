@@ -179,6 +179,24 @@ constexpr XTAL operator""_MHz_XTAL(unsigned long long v) { return XTAL(double(v)
 constexpr XTAL operator""_kHz_XTAL(long double v) { return XTAL(double(v * 1e3)); }
 constexpr XTAL operator""_kHz_XTAL(unsigned long long v) { return XTAL(double(v) * 1e3); }
 
+// Exact 64-bit division for quotients below 2^32 - 1 and numbers below 2^63: on 32-bit ARM the plain one is a slow library
+// call, also for constant divisors. The estimate in double is off by one at most after the cut. Test: ports/pandory/tests/fastdiv_test.cpp
+inline u32 emu_div64(u64 n, u32 d, double inverse, u32 &rem)
+{
+#if defined(__arm__) || defined(EMU_FASTDIV)
+	u32 q = u32((double(u32(n >> 32)) * 4294967296.0 + double(u32(n))) * inverse);
+	s64 r = s64(n - u64(q) * d);
+	if (r < 0) { --q; r += d; }
+	else if (r >= s64(d)) { ++q; r -= d; }
+	rem = u32(r);
+	return q;
+#else
+	(void)inverse;
+	rem = u32(n % d);
+	return u32(n / d);
+#endif
+}
+
 class attotime
 {
 public:
@@ -201,8 +219,10 @@ public:
 	double as_hz() const { return is_zero() ? 0.0 : 1.0 / as_double(); }
 	u64 as_ticks(u32 freq) const
 	{
-		u64 fracticks = u64(m_atto / 1000000000LL) * freq / 1000000000ULL;
-		return u64(m_sec) * freq + fracticks;
+		if (m_atto < 0) { u64 f = u64(m_atto / 1000000000LL) * freq / 1000000000ULL; return u64(m_sec) * freq + f; }
+		u32 rem;
+		const u32 nano = emu_div64(u64(m_atto), 1000000000u, 1e-9, rem);
+		return u64(m_sec) * freq + emu_div64(u64(nano) * freq, 1000000000u, 1e-9, rem);
 	}
 	u64 as_ticks(const XTAL &x) const { return as_ticks(x.value()); }
 	s32 seconds() const { return m_sec; }
@@ -221,6 +241,13 @@ public:
 		s32 secs = s32(ticks / freq);
 		u64 rem = ticks % freq;
 		return attotime(secs, attoseconds_t(rem) * per);
+	}
+	// the same with the length of a tick (ATTOSECONDS_PER_SECOND / freq) and 1.0 / freq already worked out
+	static attotime from_ticks(u64 ticks, u32 freq, attoseconds_t per, double inverse)
+	{
+		u32 rem;
+		const u32 secs = emu_div64(ticks, freq, inverse, rem);
+		return attotime(s32(secs), attoseconds_t(rem) * per);
 	}
 	static attotime from_ticks(u64 ticks, const XTAL &x) { return from_ticks(ticks, x.value()); }
 	static attotime from_seconds(s32 s) { return attotime(s, 0); }
@@ -777,7 +804,12 @@ public:
 	u32 clock() const { return m_clock; }
 	void set_clock(u32 c) { m_clock = c; }
 	void set_unscaled_clock(u32 c) { m_clock = c; }
-	attotime clocks_to_attotime(u64 clocks) const { return attotime::from_ticks(clocks, m_clock); }
+	attotime clocks_to_attotime(u64 clocks) const
+	{
+		if (m_clock == 0) return attotime::never;
+		if (m_tick_clock != m_clock) { m_tick_clock = m_clock; m_tick = ATTOSECONDS_PER_SECOND / m_clock; m_tick_inverse = 1.0 / m_clock; }
+		return attotime::from_ticks(clocks, m_clock, m_tick, m_tick_inverse);
+	}
 	u64 attotime_to_clocks(const attotime &t) const { return t.as_ticks(m_clock); }
 
 	// lifecycle (called by the machine)
@@ -810,6 +842,9 @@ protected:
 	running_machine *m_machine = nullptr;
 	std::string m_tag;
 	u32 m_clock = 0;
+	mutable u32 m_tick_clock = 0;            // clocks_to_attotime: the clock the next two belong to
+	mutable attoseconds_t m_tick = 0;
+	mutable double m_tick_inverse = 0;
 };
 
 class device_video_interface

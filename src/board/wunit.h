@@ -79,7 +79,7 @@ private:
 	u8 m_pic_buff = 0, m_pic_idx = 0, m_pic_status = 0;
 	int m_pic_upper;
 
-	std::vector<u32> m_frame;
+	std::vector<u32> m_frame, m_back;   // the last finished picture, the one being composed
 	int m_vis_w = 400, m_vis_h = 254;
 	u64 m_frames = 0;
 };

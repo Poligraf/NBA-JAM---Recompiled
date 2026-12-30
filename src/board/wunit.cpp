@@ -78,14 +78,15 @@ void wunit_machine::capture_frame()
 	if (w != m_vis_w || h != m_vis_h)
 	{
 		m_vis_w = w; m_vis_h = h;
-		m_frame.assign(size_t(w) * h, 0);
 	}
+	m_back.resize(size_t(w) * h);
 	for (int y = 0; y < h; y++)
 	{
 		const u16 *src = &scr.m_bitmap.pix(vis.min_y + y, vis.min_x);
-		u32 *dst = &m_frame[size_t(y) * w];
+		u32 *dst = &m_back[size_t(y) * w];
 		for (int x = 0; x < w; x++) dst[x] = m_pens[src[x] & 0x7fff];
 	}
+	m_frame.swap(m_back);   // whoever still draws the last picture keeps it unchanged until the next frame
 	m_frames++;
 }
 
