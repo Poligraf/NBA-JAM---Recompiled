@@ -34,6 +34,7 @@ SPEED AND PICTURE
     NBA_SCALE=integer | fit | stretch
 
 FILES
+  norecomp            an empty file with this name makes the game ignore recomp/ (the original program; the log says so)
   nbajam.log          the log, with a "profile:" line every 120 frames (an empty file "nolog" turns it off)
   nbajam_recomp.ini   settings (delete it to reset);  saves/  NVRAM;  screenshots/
 

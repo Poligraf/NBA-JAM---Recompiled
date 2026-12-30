@@ -281,6 +281,10 @@ void app::attach_recomp(const game_info &g)
 {
 	std::string path = rc_path(g, RC_EXT);
 	if (!file_exists(path)) return;
+#if defined(PANDORY_CABINET)
+	// an empty file "norecomp" next to the program: play with the original program (to compare speed, or if a module misbehaves)
+	if (file_exists(path_join(m_base, "norecomp"))) { std::fprintf(stderr, "recomp %s: off (file norecomp)\n", g.id); return; }
+#endif
 	void *lib = m_rc_libs.count(path) ? m_rc_libs[path] : nullptr;
 	if (!lib)
 	{
