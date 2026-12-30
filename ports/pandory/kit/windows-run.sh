@@ -30,4 +30,4 @@ chmod +x "$KIT/build-modules.sh"
 find "$KIT/sdk/gcc13" -type f \( -path '*/bin/*' -o -path '*/libexec/*' -o -name 'ld-linux*' \) -exec chmod +x {} + 2>/dev/null
 find "$KIT/source" "$KIT/build-modules.sh" -type f \( -name '*.sh' -o -name 'Makefile' \) -exec sed -i 's/\r$//' {} + 2>/dev/null
 echo
-"$KIT/build-modules.sh" "$ROMS" "$@"
+NBAJAM_FROM_WINDOWS=1 "$KIT/build-modules.sh" "$ROMS" "$@"

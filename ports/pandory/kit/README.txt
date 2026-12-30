@@ -1,7 +1,8 @@
 NBA Jam module builder for the Pandory DX
 =========================================
 
-NBA Jam runs on the Pandory DX without this. This makes it run faster: it translates the game's program from YOUR OWN ROM
+OPTIONAL: NBA Jam runs at full speed on the Pandory DX without this. This gives it some spare room for busy moments: it
+translates the game's program from YOUR OWN ROM
 into ARM code, which the game then uses instead of interpreting the original program. That code comes from your ROM, so it
 cannot be handed out ready-made; it is built on your computer, and nothing leaves it.
 

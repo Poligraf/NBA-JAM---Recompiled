@@ -117,7 +117,8 @@ done
 echo
 if [ "$ok" -gt 0 ]; then
     printf '%s\n' "Modules built for: $(cd "$OUT/pandory/nbajam/recomp" && ls *.so | sed 's/\.so$//' | tr '\n' ' ')" > "$OUT/pandory/nbajam/recomp/MODULES.txt"
-    echo "Done. Copy the folder   $OUT/pandory   to the root of the Pandory's USB stick or SD card (it merges with what is there)."
+    # (from Windows this copy in WSL is about to go: windows.ps1 names the right folder)
+    [ -n "${NBAJAM_FROM_WINDOWS:-}" ] || echo "Done. Copy the folder   $OUT/pandory   to the root of the Pandory's USB stick or SD card (it merges with what is there)."
     echo "The game's log (nbajam.log) then says  recomp <game>: attached."
 fi
 [ ${#bad[@]} -gt 0 ] && echo "Not built: ${bad[*]}"
